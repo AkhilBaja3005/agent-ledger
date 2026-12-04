@@ -116,6 +116,61 @@ def ledger_doctor() -> dict:
     return {"checks": run_doctor(GitBackend(top, branch=configured_branch(top)))}
 
 
+from . import ops  # noqa: E402
+
+
+@tool()
+def post_intent(task: str, touch_paths: list[str] = [], touch_interfaces: list[str] = [],
+                avoid_paths: list[str] = []) -> dict:
+    """Post intent for a task you hold. Returns conflicts and the negotiation thread id if any."""
+    return ops.intent_post(_repo(), task, touch_paths, touch_interfaces, avoid_paths)
+
+
+@tool()
+def claim_task(task: str) -> dict:
+    """Atomically claim a task. error.code == claim_lost means pick another task."""
+    return ops.task_claim(_repo(), task)
+
+
+@tool()
+def propose(thread: str, plan: dict, rationale: str, scope_change: bool = False,
+            interface_change: bool = False) -> dict:
+    """Propose a plan on a thread. Scope/interface changes always go to a human."""
+    return ops.propose(_repo(), thread, plan, rationale, scope_change, interface_change)
+
+
+@tool()
+def respond(thread: str, type: Literal["accept", "reject", "counter"], rev: str, rationale: str = "",
+            plan: dict | None = None) -> dict:
+    """Respond to the current proposal. `rev` must be the rev you just read; stale => error."""
+    return ops.respond(_repo(), thread, type, rev, rationale, plan)
+
+
+@tool()
+def record_resolution(thread: str, outcome: str, rationale: str, plan: dict | None = None) -> dict:
+    """Human-directed resolution of an ESCALATED thread (lead / escalation target only)."""
+    return ops.resolve(_repo(), thread, outcome, rationale, plan)
+
+
+@tool()
+def submit_handoff(task: str, summary: str, contracts: list[str] = [], gotchas: list[str] = [],
+                   followups: list[str] = []) -> dict:
+    """Finish your task and record the handoff. Unblocks dependents."""
+    return ops.handoff(_repo(), task, summary, contracts, gotchas, followups)
+
+
+@tool(RO)
+def get_board_state() -> dict:
+    """Full board: members, tasks (derived state), ready tasks, intents, open/escalated threads."""
+    return ops.board(_repo())
+
+
+@tool()
+def sync_ledger() -> dict:
+    """Fetch and run housekeeping. Call at the start of every turn."""
+    return ops.sync(_repo())
+
+
 def main() -> None:
     mcp.run("stdio")
 

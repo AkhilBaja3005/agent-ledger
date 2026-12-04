@@ -267,3 +267,13 @@ class SimCluster:
     def assert_all_main_untouched(self) -> None:
         for m in self.clones.values():
             m.assert_main_untouched()
+
+
+def onboard(cluster: "SimCluster", handles: list[str] | None = None) -> None:
+    """lead runs init; every other (or the given) member joins through a real invite."""
+    lead = cluster.lead
+    lead.run_cli("init", "--handle", lead.handle)
+    for h in handles or [m.handle for m in cluster.members if m.handle != lead.handle]:
+        inv = lead.run_cli("invite", "--role", "member", "--email", f"{h}@example.com")
+        assert scan_for_credentials(decode_invite_code(inv["code"])) == []
+        cluster.clones[h].run_cli("join", inv["code"])

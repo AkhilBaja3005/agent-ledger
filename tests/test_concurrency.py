@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from tests.harness import SimCluster
+from tests.harness import SimCluster, onboard
 
 
 @pytest.mark.core
@@ -18,7 +18,7 @@ def test_concurrent_same_task_claim_has_single_winner(
 ) -> None:
     """N=2/6/10 clones race to claim T-same; exactly 1 wins."""
     lead = sim_cluster.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    onboard(sim_cluster)
     lead.run_cli("task", "create", "--id", "T-same", "--title", "Shared target")
 
     def _claim(member):
@@ -39,7 +39,7 @@ def test_concurrent_distinct_claims_all_succeed(
 ) -> None:
     """N=2/6/10 clones concurrently claim T-<handle>; all N succeed."""
     lead = sim_cluster.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    onboard(sim_cluster)
     for m in sim_cluster.members:
         lead.run_cli("task", "create", "--id", f"T-{m.handle}", "--title", f"Task for {m.handle}")
 
@@ -62,7 +62,7 @@ def test_push_storm_six_agents_fifty_events_each(
     """Six agents write ~50 events each concurrently; assert zero lost events & report retry rate."""
     events_per_agent = 50
     lead = sim_cluster_6.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    onboard(sim_cluster_6)
 
     def _storm(member):
         attempts = 0

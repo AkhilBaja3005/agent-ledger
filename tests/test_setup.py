@@ -18,7 +18,7 @@ def test_init_creates_orphan_ledger_and_leaves_main_untouched(
     require_cli: str,
 ) -> None:
     lead = sim_cluster_6.lead
-    res = lead.run_cli("init", "--lead", lead.handle)
+    res = lead.run_cli("init", "--handle", lead.handle)
     assert isinstance(res, dict)
     assert res.get("branch") == sim_cluster_6.ledger_branch
 
@@ -41,7 +41,7 @@ def test_doctor_reports_identity_worktree_and_clock_skew(
     require_cli: str,
 ) -> None:
     lead = sim_cluster_6.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    lead.run_cli("init", "--handle", lead.handle)
 
     doc = lead.run_cli("doctor")
     assert isinstance(doc, dict)

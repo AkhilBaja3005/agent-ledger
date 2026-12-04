@@ -83,7 +83,7 @@ def init(
         ledger = ms.init_ledger(be, email=email, handle=handle, tool=tool, remote=url, branch=branch,
                                 invite_policy=invite_policy)
         h = ledger["settings"]["lead"]
-        return ({"ledger": ledger, "handle": h},
+        return ({"ledger": ledger, "handle": h, "branch": branch},
                 f"Ledger {ledger['id']} created on origin/{branch}. You are '{h}' (lead).\n"
                 f"Next: agent-ledger invite")
     _run(json, go)
@@ -120,7 +120,7 @@ def join(
             pass
         _remember_branch(top, p["branch"])
         m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool)
-        return ({"member": m}, f"Joined as '{m['handle']}' ({m['role']}). Run `agent-ledger status`.")
+        return ({"member": m, "handle": m["handle"]}, f"Joined as '{m['handle']}' ({m['role']}). Run `agent-ledger status`.")
     _run(json, go)
 
 
@@ -245,7 +245,12 @@ def doctor(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
             else:
                 typer.echo(text)
             raise typer.Exit(1)
-        return {"checks": checks}, text
+        warnings = [f"{c['name']}: {c['detail']}" for c in checks if c["status"] == "warn"]
+        try:
+            handle = ms.resolve_actor(GitBackend(top, branch=_branch(top)), _email(top)).handle
+        except LedgerError:
+            handle = None
+        return {"checks": checks, "warnings": warnings, "handle": handle}, text
     _run(json, go)
 
 
@@ -338,3 +343,159 @@ def hook_uninstall(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
 
 if __name__ == "__main__":
     app()
+
+
+# ------------------------------------------------------------------ core commands (thin wrappers over ops.py)
+from . import ops  # noqa: E402
+
+task_app = typer.Typer(help="Tasks and claims.", no_args_is_help=True)
+intent_app = typer.Typer(help="Intents.", no_args_is_help=True)
+thread_app = typer.Typer(help="Negotiation threads.", no_args_is_help=True)
+app.add_typer(task_app, name="task")
+app.add_typer(intent_app, name="intent")
+app.add_typer(thread_app, name="thread")
+
+
+def _txt(d: dict) -> str:
+    return _json.dumps(d, indent=2, sort_keys=True)
+
+
+@task_app.command("create")
+def task_create(id: str = typer.Option(..., "--id"), title: str = typer.Option(..., "--title"),
+                deps: Optional[str] = typer.Option(None, help="Comma-separated task ids."),
+                repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Create a task (idempotent)."""
+    _run(json, lambda: (lambda r: (r, f"task {id} ready"))(ops.task_create(repo, id, title, deps)))
+
+
+@task_app.command("claim")
+def task_claim(id: str, ttl_s: Optional[int] = typer.Option(None, "--ttl-s"),
+               repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Claim a task atomically. Exit 1 with code claim_lost if someone else holds it."""
+    _run(json, lambda: (lambda r: (r, f"claimed {id}"))(ops.task_claim(repo, id, ttl_s)))
+
+
+@task_app.command("release")
+def task_release(id: str, repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Release your claim."""
+    _run(json, lambda: (lambda r: (r, f"released {id}"))(ops.task_release(repo, id)))
+
+
+@task_app.command("list")
+def task_list(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """List tasks with derived state (blocked, ready, claimed)."""
+    _run(json, lambda: (lambda r: (r, "\n".join(f"{t['id']:20} {t['state']:10} {(t.get('claim') or {}).get('owner', '')}"
+                                               for t in r["tasks"])))(ops.task_list(repo)))
+
+
+@intent_app.command("post")
+def intent_post(task: str = typer.Option(..., "--task"),
+                touch_paths: Optional[str] = typer.Option(None, "--touch-paths", help="Comma-separated globs."),
+                touch_interfaces: Optional[str] = typer.Option(None, "--touch-interfaces"),
+                avoid_paths: Optional[str] = typer.Option(None, "--avoid-paths"),
+                ttl_s: Optional[int] = typer.Option(None, "--ttl-s"),
+                repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Post intent; opens a negotiation thread if it overlaps a peer's."""
+    def go():
+        r = ops.intent_post(repo, task, touch_paths, touch_interfaces, avoid_paths, ttl_s)
+        return r, (f"conflict: thread {r['thread_id']}" if r["thread_id"] else "intent posted, no conflicts")
+    _run(json, go)
+
+
+@app.command("conflicts")
+def conflicts(paths: Optional[str] = typer.Option(None, "--paths"),
+              interfaces: Optional[str] = typer.Option(None, "--interfaces"),
+              repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Read-only: do these paths overlap a peer's active intent?"""
+    _run(json, lambda: (lambda r: (r, "clear" if r["clear"] else _txt(r["conflicts"])))(
+        ops.check_conflicts(repo, paths, interfaces)))
+
+
+@thread_app.command("show")
+def thread_show(thread: str, repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Show one thread (messages, proposal rev)."""
+    _run(json, lambda: (lambda r: (r, _txt(r["thread"])))(ops.thread_show(repo, thread)))
+
+
+@thread_app.command("list")
+def thread_list(status: Optional[str] = typer.Option(None), repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """List threads."""
+    _run(json, lambda: (lambda r: (r, "\n".join(f"{t['id']} {t['status']} r{t['round']} {','.join(t['participants'])}"
+                                               for t in r["threads"])))(ops.threads_list(repo, status)))
+
+
+@app.command("propose")
+def propose(thread: str, plan: str = typer.Option("{}", help='JSON: {"TASK": {"action": "defer", "until": "OTHER"}}'),
+            rationale: str = typer.Option(..., "--rationale"),
+            scope_change: bool = typer.Option(False, "--scope-change"),
+            interface_change: bool = typer.Option(False, "--interface-change"),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Propose a plan on a thread. Scope/interface changes escalate to a human."""
+    _run(json, lambda: (lambda r: (r, f"thread {r['status']}, rev {r['rev']}"))(
+        ops.propose(repo, thread, plan, rationale, scope_change, interface_change)))
+
+
+@app.command("respond")
+def respond(thread: str, type: str = typer.Argument(..., help="accept | reject | counter"),
+            rev: str = typer.Option(..., "--rev", help="Proposal rev you saw (stale => abort)."),
+            rationale: str = typer.Option("", "--rationale"),
+            plan: Optional[str] = typer.Option(None, help="JSON plan (counter only)."),
+            scope_change: bool = typer.Option(False, "--scope-change"),
+            interface_change: bool = typer.Option(False, "--interface-change"),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Accept, reject or counter the current proposal."""
+    _run(json, lambda: (lambda r: (r, f"thread {r['status']}, rev {r['rev']}"))(
+        ops.respond(repo, thread, type, rev, rationale, plan, scope_change, interface_change)))
+
+
+@app.command("escalate")
+def escalate(thread: str, reason: str = typer.Option(..., "--reason"),
+             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Escalate a thread to the lead / humans."""
+    _run(json, lambda: (lambda r: (r, "escalated"))(ops.escalate(repo, thread, reason)))
+
+
+@app.command("resolve")
+def resolve(thread: str, outcome: str = typer.Option(..., "--outcome"),
+            rationale: str = typer.Option(..., "--rationale"),
+            plan: Optional[str] = typer.Option(None, help="JSON plan to apply."),
+            tiebreak: bool = typer.Option(False, "--tiebreak", help="Apply the deterministic tie-break instead."),
+            force: bool = typer.Option(False, "--force", help="With --tiebreak: skip the escalation wait."),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Record a human decision on an escalated thread (lead/escalation target), or --tiebreak."""
+    def go():
+        r = ops.tiebreak(repo, thread, force) if tiebreak else ops.resolve(repo, thread, outcome, rationale, plan)
+        return r, f"decision {r['decision']['id']}"
+    _run(json, go)
+
+
+@app.command("handoff")
+def handoff(task: str, summary: str = typer.Option(..., "--summary"),
+            contract: list[str] = typer.Option([], "--contract", help="Repeatable."),
+            gotcha: list[str] = typer.Option([], "--gotcha"),
+            followup: list[str] = typer.Option([], "--followup"),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Finish a task: record what changed, contracts, gotchas, follow-ups. Unblocks dependents."""
+    _run(json, lambda: (lambda r: (r, f"done; unblocked: {', '.join(r['unblocked']) or 'none'}"))(
+        ops.handoff(repo, task, summary, contract, gotcha, followup)))
+
+
+@app.command("sync")
+def sync(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Fetch the ledger and run housekeeping (expire claims, escalate stalled threads, tie-breaks)."""
+    _run(json, lambda: (lambda r: (r, _txt(r["sweep"])))(ops.sync(repo)))
+
+
+@app.command("report")
+def report(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Local metrics from the append-only event log. Nothing is sent anywhere."""
+    from .report import format_report_markdown
+    _run(json, lambda: (lambda r: (r, format_report_markdown(r)))(ops.report(repo)))
+
+
+@app.command("event", hidden=True)
+def event(action: str = typer.Argument("emit"), kind: str = typer.Option(..., "--kind"),
+          subject: str = typer.Option(..., "--subject"), data: Optional[str] = typer.Option(None),
+          repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Append a custom event to the log (used by load tests)."""
+    _run(json, lambda: (lambda r: (r, "ok"))(ops.event_emit(repo, kind, subject, data)))

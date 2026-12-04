@@ -31,10 +31,10 @@ def test_invite_and_join_six_members_plus_seventh(
     require_cli: str,
 ) -> None:
     lead = sim_cluster_6.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    lead.run_cli("init", "--handle", lead.handle)
 
     for handle in ROSTER[1:6]:
-        inv = lead.run_cli("invite", "create", "--role", "member", "--email", f"{handle}@example.com")
+        inv = lead.run_cli("invite", "--role", "member", "--email", f"{handle}@example.com")
         assert isinstance(inv, dict)
         code = inv["code"]
         decoded = _assert_clean_invite_code(code)
@@ -46,7 +46,7 @@ def test_invite_and_join_six_members_plus_seventh(
         assert joined.get("handle") == handle
 
     # Mid-project 7th member join
-    inv7 = lead.run_cli("invite", "create", "--role", "member")
+    inv7 = lead.run_cli("invite", "--role", "member")
     assert isinstance(inv7, dict)
     _assert_clean_invite_code(inv7["code"])
 
@@ -63,9 +63,9 @@ def test_single_use_invite_race_has_exactly_one_winner(
     require_cli: str,
 ) -> None:
     lead = sim_cluster_6.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    lead.run_cli("init", "--handle", lead.handle)
 
-    inv = lead.run_cli("invite", "create", "--role", "member")
+    inv = lead.run_cli("invite", "--role", "member")
     assert isinstance(inv, dict)
     code = inv["code"]
     _assert_clean_invite_code(code)
@@ -93,7 +93,7 @@ def test_forged_and_expired_invites_return_generic_error(
     import json
 
     lead = sim_cluster_6.lead
-    lead.run_cli("init", "--lead", lead.handle)
+    lead.run_cli("init", "--handle", lead.handle)
     bob = sim_cluster_6.clones["bob"]
 
     forged_payload = {
