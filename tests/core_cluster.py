@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from agent_ledger import GitBackend, Ledger, MemoryBackend, MemoryStore
+from agent_ledger import CloneBackend, Ledger, MemoryBackend, MemoryStore
 
 NAMES = ["alice", "bob", "chen", "dana", "eli", "fatima", "gus", "hana", "ivan", "jo"]
 
@@ -30,7 +30,7 @@ class Cluster:
         self.tmp, self.n = tmp_path, n
         for i, h in enumerate(NAMES[:n]):
             if kind == "git":
-                b = GitBackend.open(bare, str(tmp_path / h), clock=self.clock, seed=i)
+                b = CloneBackend.open(bare, str(tmp_path / h), clock=self.clock, seed=i)
                 for k, v in (("user.email", f"{h}@x.test"), ("user.name", h)):
                     subprocess.run(["git", "config", k, v], cwd=b.path, check=True)
             else:

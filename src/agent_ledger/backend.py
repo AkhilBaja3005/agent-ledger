@@ -16,10 +16,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import Callable, Protocol, TypeVar
 
-from .errors import LedgerBusyError
+from .errors import Abort, BackendError, LedgerBusyError  # noqa: F401
 
 T = TypeVar("T")
 Clock = Callable[[], datetime]
+
+
+def add_event(tx: "Tx", now: datetime, actor: str, kind: str, subject: str, data: dict | None = None) -> dict:
+    """Compat helper used by membership code: append an event via the transaction."""
+    tx.now = now
+    tx.emit(actor, kind, subject, data)
+    return {"actor": actor, "kind": kind, "subject": subject}
 
 
 def utcnow() -> datetime:
@@ -27,11 +34,18 @@ def utcnow() -> datetime:
 
 
 def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
+
+
+parse_iso = parse
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
 class _Base(Protocol):
@@ -63,18 +77,27 @@ class Tx:
                 (found.add if v is not None else found.discard)(p)
         return sorted(found)
 
-    # json records: <kind>/<id>.json
+    # json records: <kind>/<id>.json ; the single "ledger" record lives at ledger.json
+    @staticmethod
+    def _p(kind: str, id: str) -> str:
+        return "ledger.json" if kind == "ledger" else f"{kind}/{id}.json"
+
     def get(self, kind: str, id: str) -> dict | None:
-        t = self.get_text(f"{kind}/{id}.json")
+        t = self.get_text(self._p(kind, id))
         return json.loads(t) if t is not None else None
 
+    read = get
+
     def put(self, kind: str, id: str, obj: dict) -> None:
-        self.put_text(f"{kind}/{id}.json", json.dumps(obj, indent=2, sort_keys=True) + "\n")
+        self.put_text(self._p(kind, id), json.dumps(obj, indent=2, sort_keys=True) + "\n")
 
     def delete(self, kind: str, id: str) -> None:
-        self.pending[f"{kind}/{id}.json"] = None
+        self.pending[self._p(kind, id)] = None
 
     def list(self, kind: str) -> list[dict]:
+        if kind == "ledger":
+            o = self.get("ledger", "ledger")
+            return [o] if o else []
         out = []
         for p in self.paths(f"{kind}/"):
             if p.endswith(".json"):
@@ -99,6 +122,9 @@ class Tx:
 
 class LedgerBackend(Protocol):
     stats: dict
+
+    def read(self, kind: str, id: str) -> dict | None: ...
+    def list(self, kind: str) -> list[dict]: ...
 
     def now(self) -> datetime: ...
     def sync(self) -> None: ...
@@ -128,10 +154,19 @@ class _DictBase:
         return [p for p in self.files if p.startswith(prefix)]
 
 
+MemoryRemote = MemoryStore  # name used by the CLI layer
+
+
 class MemoryBackend:
     def __init__(self, store: MemoryStore | None = None):
         self.store = store or MemoryStore()
         self.stats = {"transactions": 0, "commits": 0, "pushes": 0, "rejected": 0}
+
+    def read(self, kind: str, id: str) -> dict | None:
+        return self.read_tx().get(kind, id)
+
+    def list(self, kind: str) -> list[dict]:
+        return self.read_tx().list(kind)
 
     def now(self) -> datetime:
         return self.store.clock()
@@ -188,7 +223,7 @@ class _FsBase:
         return out
 
 
-class GitBackend:
+class CloneBackend:
     """Ledger on a dedicated branch, checked out in its own worktree/clone at `path`.
 
     Never touches the user's working branch: `path` is a separate checkout.
@@ -206,7 +241,7 @@ class GitBackend:
 
     # -- setup helpers (Phase 2 CLI wraps these)
     @classmethod
-    def open(cls, remote_url: str, path: str, branch: str = "agent-ledger", **kw) -> "GitBackend":
+    def open(cls, remote_url: str, path: str, branch: str = "agent-ledger", **kw) -> "CloneBackend":
         """Clone `remote_url` into `path`, check out the ledger branch, creating it (orphan) if absent."""
         if not os.path.isdir(os.path.join(path, ".git")) and not os.path.exists(os.path.join(path, ".git")):
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -230,13 +265,20 @@ class GitBackend:
 
     def sync(self) -> None:
         with self._lock:
-            _git(self.path, "fetch", "-q", self.remote, check=False)
+            _git(self.path, "fetch", "-q", self.remote,
+                 f"+refs/heads/{self.branch}:refs/remotes/{self.remote}/{self.branch}", check=False)
             if self._has_remote_branch():
                 _git(self.path, "reset", "-q", "--hard", f"{self.remote}/{self.branch}")
 
     def read_tx(self) -> Tx:
         self.sync()
         return Tx(_FsBase(self.path), self.now())
+
+    def read(self, kind: str, id: str) -> dict | None:
+        return self.read_tx().get(kind, id)
+
+    def list(self, kind: str) -> list[dict]:
+        return self.read_tx().list(kind)
 
     def _backoff(self, i: int) -> None:
         time.sleep(self._rng.uniform(0, min(self.max_delay, self.base_delay * 2 ** i)))
@@ -271,3 +313,59 @@ class GitBackend:
             self.sync()
             raise LedgerBusyError(
                 f"ledger busy: push rejected {self.max_tries} times; retry in a moment")
+
+
+# ---------------------------------------------------------------- repo-attached git backend (CLI)
+
+class GitBackend(CloneBackend):
+    """Ledger worktree at <git-common-dir>/agent-ledger-wt inside the user's repo.
+
+    The user's working branch is never touched. Adds lifecycle helpers used by
+    init / join / doctor on top of CloneBackend's transact machinery.
+    """
+
+    def __init__(self, repo, branch: str = "agent-ledger", remote: str = "origin", **kw):
+        from pathlib import Path
+        self.repo = Path(repo)
+        common = _git(str(self.repo), "rev-parse", "--git-common-dir").stdout.strip()
+        self.git_dir = (self.repo / common).resolve()
+        self.wt = self.git_dir / "agent-ledger-wt"
+        super().__init__(str(self.wt), branch=branch, remote=remote, **kw)
+
+    def remote_url(self) -> str | None:
+        r = _git(str(self.repo), "remote", "get-url", self.remote, check=False)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def remote_has_branch(self) -> bool:
+        r = _git(str(self.repo), "ls-remote", "--heads", self.remote, self.branch, check=False)
+        if r.returncode != 0:
+            raise BackendError(f"cannot reach remote '{self.remote}': {r.stderr.strip()}")
+        return bool(r.stdout.strip())
+
+    def attached(self) -> bool:
+        return (self.wt / ".git").exists()
+
+    def create_branch(self) -> None:
+        """Orphan branch with an empty root commit, pushed to the remote, worktree attached."""
+        repo = str(self.repo)
+        empty = subprocess.run(["git", "mktree"], cwd=repo, input="", capture_output=True, text=True).stdout.strip()
+        c = _git(repo, "commit-tree", empty, "-m", "agent-ledger: init").stdout.strip()
+        _git(repo, "update-ref", f"refs/heads/{self.branch}", c)
+        _git(repo, "push", "-q", self.remote, f"{self.branch}:{self.branch}")
+        _git(repo, "fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{self.remote}/{self.branch}")
+        _git(repo, "branch", "-q", "--set-upstream-to", f"{self.remote}/{self.branch}", self.branch)
+        self._add_worktree()
+
+    def attach(self) -> None:
+        """Fetch the remote branch and attach the worktree (join / re-attach)."""
+        repo = str(self.repo)
+        _git(repo, "fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{self.remote}/{self.branch}")
+        if self.attached():
+            return
+        _git(repo, "branch", "-q", "-f", self.branch, f"{self.remote}/{self.branch}")
+        self._add_worktree()
+
+    def _add_worktree(self) -> None:
+        if not self.attached():
+            _git(str(self.repo), "worktree", "prune")
+            _git(str(self.repo), "worktree", "add", "-q", str(self.wt), self.branch)

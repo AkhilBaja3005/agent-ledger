@@ -1,5 +1,6 @@
-from .backend import GitBackend, LedgerBackend, MemoryBackend, MemoryStore, Tx
+from .backend import CloneBackend, GitBackend, LedgerBackend, MemoryBackend, MemoryRemote, MemoryStore, Tx
 from .core import Ledger
 from .errors import *  # noqa: F401,F403
 
-__all__ = ["GitBackend", "LedgerBackend", "MemoryBackend", "MemoryStore", "Tx", "Ledger"]
+__version__ = "0.1.0"
+__all__ = ["CloneBackend", "GitBackend", "LedgerBackend", "MemoryBackend", "MemoryRemote", "MemoryStore", "Tx", "Ledger"]

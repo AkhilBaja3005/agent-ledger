@@ -112,3 +112,21 @@ Verify Antigravity docs; verify `gh` collaborator flags; decide presence impleme
 - Threads merge: a new overlapping intent joins an existing open thread sharing any participant; the open proposal is marked stale so everyone re-accepts.
 - Claim `ts` is kept on renewal so tie-break uses the first claim time.
 - `claim_lost` events are written in a second best-effort transaction (the first rolls back).
+
+## Deviations
+Added by the phase2-3-cli session (2026-12-04). None change the architecture; all are additions or clarifications.
+
+1. **Invite error disclosure (section 9).** Forged, malformed, unknown-id and field-mismatched codes all return the single message `Invalid or expired invite.` Once every code field (ledger_id, inviter, role, expires, email, branch) matches the ledger record, the code is authentic, and specific reasons are returned (already used, revoked, expired, wrong email). Rationale: only a real code holder sees them.
+2. **`--grant-access` command.** `gh` has no collaborator subcommand. The command is `gh api -X PUT repos/<owner>/<repo>/collaborators/<user> -f permission=push` (flags checked against `gh api --help`; the endpoint itself is GitHub REST, not verified against a live repo). Requires `--github-user`; with `--json` it runs only when `--yes` is also given. github.com remotes only.
+3. **Settings.** `ledger.json` settings carry `invite_policy` (`members` default | `lead`) and `enforcement`. `invite --role lead` is lead-only. The last lead cannot `leave`.
+4. **Worktree creation.** Orphan branch is made with `git mktree` + `commit-tree` (no `git worktree add --orphan`, which needs git >= 2.42). `doctor` requires git >= 2.25.
+5. **Per-repo config.** The ledger branch name is stored in `git config agent-ledger.branch` after `init`/`join`.
+6. **Event paths.** `events` ids are `<yyyymmdd>/<ts>-<id>`, so the backend must support slashes in ids for that kind.
+7. **Temporary backend.** `src/agent_ledger/_temp_backend.py` stubs the section 4 interface. Lead replaces it by editing `backend.py` only. Extra GitBackend methods phase 2 needs: `remote_url`, `remote_has_branch`, `attached`, `create_branch`, `attach`, plus `branch`, `repo`, `wt` attributes.
+8. **Antigravity (verified 2026-12-04 from antigravity.google/docs and local `agy` 's `--help`).** MCP supported: `agy mcp add <name> <cmd> [args]`, or JSON `mcpServers` in `~/.gemini/config/mcp_config.json` / workspace `.agents/mcp_config.json`. AGENTS.md is read from the launch folder up to the repo root. No hook system verified; hooks stay Claude Code + git only.
+
+### Phase 3 deviations
+9. **MCP SDK.** Official `mcp` 2.x (`mcp.server.mcpserver.MCPServer`; FastMCP was renamed). Optional extra: `agent-ledger[mcp]`. Server is `agent-ledger mcp` (stdio); repo from `$AGENT_LEDGER_REPO` or cwd. Tools shipped now: `ledger_status`, `ledger_list`, `check_conflicts`, `invite_create`, `invites_list`, `invite_revoke`, `ledger_leave` (needs `confirm=true`), `ledger_doctor`. Task/claim/intent/negotiation tools are NOT exposed yet: they need the lead's core.
+10. **Hooks are warn-only and Claude Code + git only.** Claude Code: PreToolUse on `Edit|Write|MultiEdit`, prints `systemMessage` + `additionalContext` and never a `permissionDecision` (format checked against code.claude.com hooks docs, 2026-12-04). git: `pre-commit` block between `# agent-ledger-begin/end` markers, always exit 0, silent if the binary is missing. Hooks have a 6 s timeout and swallow all errors. Conflict = another member's active, unexpired intent whose `touch_paths`/`avoid_paths` glob matches (`**` supported). Install: `agent-ledger hook install|uninstall`.
+11. **`connect`.** `agent-ledger connect claude-code|antigravity [--run]` prints (or runs after confirmation) `claude mcp add -s project agent-ledger -- agent-ledger mcp` or `agy mcp add agent-ledger agent-ledger mcp`.
+12. **Env hardening needed in GitBackend.** Git exports `GIT_DIR`/`GIT_INDEX_FILE` to hooks. Any ledger git call made from inside a hook must clear `GIT_*` env first (the hook entry does this; the lead's GitBackend should pass a scrubbed env itself).

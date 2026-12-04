@@ -52,7 +52,11 @@ class Ledger:
 
     # ------------------------------------------------------------ helpers
     def settings(self, tx: Tx) -> dict:
-        return {**DEFAULTS, **(tx.get("meta", "ledger") or {})}
+        rec = tx.get("ledger", "ledger") or {}
+        out = {**DEFAULTS, **rec.get("settings", {})}
+        if not out.get("lead"):
+            out["lead"] = next((m["handle"] for m in tx.list("members") if m.get("role") == "lead"), None)
+        return out
 
     def _member(self, tx: Tx) -> dict:
         m = tx.get("members", self.me)
@@ -84,10 +88,11 @@ class Ledger:
     # ------------------------------------------------------------ admin
     def configure(self, **kw) -> dict:
         def fn(tx):
-            s = {**(tx.get("meta", "ledger") or {}), **kw}
-            tx.put("meta", "ledger", s)
+            rec = tx.get("ledger", "ledger") or {"id": "L-local", "version": 1, "settings": {}}
+            rec["settings"] = {**rec.get("settings", {}), **kw}
+            tx.put("ledger", "ledger", rec)
             tx.emit(self.me, "configure", "ledger", kw)
-            return s
+            return rec["settings"]
         return self.b.transact("configure", fn)
 
     def add_member(self, email: str = "", role: str = "member", tool: str = "cli",
