@@ -51,7 +51,7 @@ def resolve_actor(be: LedgerBackend, email: str) -> Actor:
 
 def init_ledger(be: LedgerBackend, *, email: str, handle: str | None = None, tool: str = "unknown",
                 remote: str, branch: str, invite_policy: str = "members",
-                enforcement: str = "warn") -> dict:
+                enforcement: str = "warn", ssh_pubkey: str | None = None) -> dict:
     handle = handle or handle_from_email(email)
     if not valid_handle(handle):
         raise HandleTaken(f"Invalid handle '{handle}' (use a-z, 0-9, '-').")
@@ -66,7 +66,7 @@ def init_ledger(be: LedgerBackend, *, email: str, handle: str | None = None, too
                   "branch": branch, "settings": {"invite_policy": invite_policy, "enforcement": enforcement,
                                                  "lead": handle}}
         tx.put("ledger", "ledger", ledger)
-        tx.put("members", handle, _member(handle, email, tool, "lead", None, now))
+        tx.put("members", handle, _member(handle, email, tool, "lead", None, now, ssh_pubkey))
         add_event(tx, now, handle, "ledger.init", ledger["id"])
         return ledger
 
@@ -76,9 +76,12 @@ def init_ledger(be: LedgerBackend, *, email: str, handle: str | None = None, too
         raise AlreadyInitialized("Ledger already initialised. Use `agent-ledger join`.")
 
 
-def _member(handle, email, tool, role, invited_by, now) -> dict:
-    return {"handle": handle, "email": email, "tool": tool, "role": role,
-            "last_seen": iso(now), "invited_by": invited_by}
+def _member(handle, email, tool, role, invited_by, now, ssh_pubkey=None) -> dict:
+    m = {"handle": handle, "email": email, "tool": tool, "role": role,
+         "last_seen": iso(now), "invited_by": invited_by}
+    if ssh_pubkey:  # a PUBLIC key, used by signing.verify_ledger
+        m["ssh_pubkey"] = ssh_pubkey
+    return m
 
 
 # ---------------------------------------------------------------- invites
@@ -140,7 +143,7 @@ def create_invite(be: LedgerBackend, actor: Actor, *, role: str = "member", emai
 
 
 def join_ledger(be: LedgerBackend, code: str, *, email: str, handle: str | None = None,
-                tool: str = "unknown") -> dict:
+                tool: str = "unknown", ssh_pubkey: str | None = None) -> dict:
     """Accept invite. Ledger record is the source of truth; the code is only a pointer."""
     p = decode_code(code)
     handle = handle or handle_from_email(email)
@@ -171,7 +174,7 @@ def join_ledger(be: LedgerBackend, code: str, *, email: str, handle: str | None 
             raise Abort("handle")
         rec.update(status="accepted", accepted_by=handle, accepted_at=iso(now))
         tx.put("invites", rec["id"], rec)
-        m = _member(handle, email, tool, rec["role"], rec["inviter"], now)
+        m = _member(handle, email, tool, rec["role"], rec["inviter"], now, ssh_pubkey)
         tx.put("members", handle, m)
         add_event(tx, now, handle, "member.join", handle, {"invite": rec["id"]})
         return m

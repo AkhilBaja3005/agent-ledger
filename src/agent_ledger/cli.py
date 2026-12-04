@@ -542,6 +542,40 @@ def notify_off(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     _run(json, lambda: (lambda r: (r, "notifications off"))(ops.notify_off(repo)))
 
 
+@app.command("verify")
+def verify(no_cache: bool = typer.Option(False, "--no-cache", help="Re-check every commit."),
+           repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Check every ledger commit is signed by a member's key (opt-in signing). Exit 1 if any commit is bad."""
+    def go():
+        r = ops.verify(repo, use_cache=not no_cache)
+        v = r["verify"]
+        text = f"{'OK' if v['ok'] else 'FAILED'}: {v['checked']} commit(s) checked, {len(v['bad'])} bad" + "".join(
+            f"\n  {b['commit'][:10]}  {b['reason']}" for b in v["bad"])
+        if not v["ok"]:
+            typer.echo(_json.dumps({"ok": False, **r}, indent=2) if json else text)
+            raise typer.Exit(1)
+        return r, text
+    _run(json, go)
+
+
+@app.command("compact")
+def compact(older_than_days: int = typer.Option(30, "--older-than-days", min=0),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Archive old events, resolved threads and dead intents into archive/. Idempotent, safe to race."""
+    _run(json, lambda: (lambda r: (r, "archived: " + ", ".join(f"{k}={v}" for k, v in r["compact"].items())))(
+        ops.compact(repo, older_than_days)))
+
+
+key_app = typer.Typer(help="Signing key for opt-in signed ledger commits.", no_args_is_help=True)
+app.add_typer(key_app, name="key")
+
+
+@key_app.command("set")
+def key_set(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Record your public key (git config user.signingkey) on your member record."""
+    _run(json, lambda: (lambda r: (r, f"key registered for {r['handle']}"))(ops.key_set(repo)))
+
+
 @app.command("report")
 def report(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Local metrics from the append-only event log. Nothing is sent anywhere."""

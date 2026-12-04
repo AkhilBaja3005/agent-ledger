@@ -96,6 +96,13 @@ def run_doctor(be: GitBackend) -> list[dict]:
         else:
             add("clock", "ok", "no skew detected vs last commit (remote Date header not checked)")
 
+    sign_local = _git(be.repo, "config", "agent-ledger.sign").stdout.strip().lower() in ("true", "1", "yes")
+    if sign_local or (ledger.get("settings") or {}).get("require_signatures"):
+        nokey = sorted(m["handle"] for m in members if not m.get("ssh_pubkey"))
+        add("signing keys", "warn" if nokey else "ok",
+            f"member(s) without ssh_pubkey: {', '.join(nokey)}" if nokey else "every member has an ssh_pubkey",
+            "each member: git config user.signingkey <path to .pub>; agent-ledger key set" if nokey else None)
+
     now = be.now()
     stale = [r["id"] for r in be.list("invites") if r["status"] == "pending" and parse_iso(r["expires"]) <= now]
     add("invites", "warn" if stale else "ok", f"{len(stale)} expired-but-pending" if stale else "no stale invites",

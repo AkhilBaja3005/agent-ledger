@@ -171,6 +171,18 @@ def sync_ledger() -> dict:
     return ops.sync(_repo())
 
 
+@tool(RO)
+def ledger_verify() -> dict:
+    """Check every ledger commit is signed by a member's key (opt-in signing). `verify.ok` is false if any is bad."""
+    return ops.verify(_repo())
+
+
+@tool()
+def ledger_compact(older_than_days: int = 30) -> dict:
+    """Archive old events, resolved threads and dead intents. Idempotent."""
+    return ops.compact(_repo(), older_than_days)
+
+
 def main() -> None:
     mcp.run("stdio")
 

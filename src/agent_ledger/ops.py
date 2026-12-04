@@ -11,7 +11,7 @@ from . import membership as ms
 from .backend import BackendError, GitBackend
 from .core import Ledger
 from .errors import AlreadyInitialized, InvalidInvite, LedgerError
-from .session import (DEFAULT_BRANCH, open_ledger, remember_branch, toplevel, user_email)
+from .session import (DEFAULT_BRANCH, open_ledger, remember_branch, signing_pubkey, toplevel, user_email)
 
 
 def _csv(v) -> list[str]:
@@ -161,7 +161,7 @@ def init_repo(repo, *, branch: str = DEFAULT_BRANCH, handle=None, tool: str = "u
     be.create_branch()
     remember_branch(top, branch)
     ledger = ms.init_ledger(be, email=email, handle=handle, tool=tool, remote=url, branch=branch,
-                            invite_policy=invite_policy)
+                            invite_policy=invite_policy, ssh_pubkey=signing_pubkey(top))
     return {"ledger": ledger, "handle": ledger["settings"]["lead"], "branch": branch}
 
 
@@ -185,7 +185,7 @@ def join_repo(repo, code: str, *, handle=None, tool: str = "unknown") -> dict:
     except ms.NotMember:
         pass
     remember_branch(top, p["branch"])
-    m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool)
+    m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool, ssh_pubkey=signing_pubkey(top))
     return {"member": m, "handle": m["handle"]}
 
 
@@ -308,3 +308,27 @@ def notify_show(repo) -> dict:
 def notify_off(repo) -> dict:
     from . import notify
     return {"notify": notify.disable(toplevel(repo))}
+
+
+# ------------------------------------------------------------------ verify / compact (thin: logic is in signing.py / core.py)
+
+def verify(repo, use_cache: bool = True) -> dict:
+    from .signing import verify_ledger
+    be, _, _ = open_ledger(repo)
+    be.sync()
+    return {"verify": verify_ledger(str(be.wt), use_cache=use_cache)}
+
+
+def compact(repo, older_than_days: int = 30) -> dict:
+    return {"compact": ledger(repo).compact(older_than_days)}
+
+
+def key_set(repo) -> dict:
+    """Register my public signing key (from git config user.signingkey) on my member record."""
+    top = toplevel(repo)
+    k = signing_pubkey(top)
+    if not k:
+        raise LedgerError("No usable public key: set `git config user.signingkey <path to .pub or ssh-ed25519 ...>`.",
+                          "no_key")
+    m = ledger(repo).set_pubkey(k)
+    return {"handle": m["handle"], "ssh_pubkey_set": True}
