@@ -584,6 +584,18 @@ def key_set(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     _run(json, lambda: (lambda r: (r, f"key registered for {r['handle']}"))(ops.key_set(repo)))
 
 
+lead_app = typer.Typer(help="Lead role.", no_args_is_help=True)
+app.add_typer(lead_app, name="lead")
+
+
+@lead_app.command("transfer")
+def lead_transfer(handle: str = typer.Argument(..., help="Existing member who becomes the lead."),
+                  repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Hand the lead role to another member (current lead only). Escalated threads follow the new lead."""
+    _run(json, lambda: (lambda r: (r, f"lead is now {handle}; {len(r['lead']['retargeted'])} escalated thread(s) "
+                                      "retargeted"))(ops.lead_transfer(repo, handle)))
+
+
 @app.command("report")
 def report(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Local metrics from the append-only event log. Nothing is sent anywhere."""

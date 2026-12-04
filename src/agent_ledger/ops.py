@@ -193,6 +193,10 @@ def sync(repo):
     return {"notified": note, "sweep": res, "board": {k: v for k, v in L.board().items() if k in ("ready", "decisions")}}
 
 
+def lead_transfer(repo, new_handle):
+    return {"lead": ledger(repo).transfer_lead(new_handle)}
+
+
 def board(repo):
     return {"board": ledger(repo).board()}
 

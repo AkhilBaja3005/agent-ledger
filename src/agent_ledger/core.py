@@ -88,6 +88,35 @@ class Ledger:
             return rec["settings"]
         return self.b.transact("configure", fn)
 
+    def transfer_lead(self, new_handle: str) -> dict:
+        """Hand the lead role to an existing member. Only the current lead may call it. Escalated threads that
+        targeted the old lead retarget to the new one. One transaction, one `lead_transferred` event."""
+        def fn(tx):
+            self._member(tx)
+            old = self.settings(tx)["lead"]
+            if self.me != old:
+                raise AuthorityError(f"only the current lead ({old}) can transfer the lead role")
+            new = tx.get("members", new_handle)
+            if not new:
+                raise NotFoundError(f"{new_handle} is not a member of this ledger")
+            if new_handle == old:
+                raise InvalidStateError(f"{new_handle} is already the lead")
+            rec = tx.get("ledger", "ledger") or {"id": "L-local", "version": 1, "settings": {}}
+            rec["settings"] = {**rec.get("settings", {}), "lead": new_handle}
+            tx.put("ledger", "ledger", rec)
+            tx.put("members", old, {**tx.get("members", old), "role": "member"})
+            tx.put("members", new_handle, {**new, "role": "lead"})
+            moved = []
+            for th in tx.list("threads"):
+                if th["status"] == "escalated" and old in th.get("escalated_to", []):
+                    th["escalated_to"] = [new_handle if h == old else h for h in th["escalated_to"]]
+                    th["updated"] = iso(tx.now)
+                    tx.put("threads", th["id"], th)
+                    moved.append(th["id"])
+            tx.emit(self.me, "lead_transferred", "ledger", {"from": old, "to": new_handle, "retargeted": moved})
+            return {"from": old, "to": new_handle, "retargeted": moved}
+        return self.b.transact(f"lead {self.me} -> {new_handle}", fn)
+
     def add_member(self, email: str = "", role: str = "member", tool: str = "cli",
                    invited_by: str | None = None, ssh_pubkey: str | None = None) -> dict:
         """Minimal registration (Phase 2 `join` wraps this with invites)."""
