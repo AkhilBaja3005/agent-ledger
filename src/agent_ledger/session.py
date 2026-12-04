@@ -50,3 +50,25 @@ def open_ledger(repo_opt: Path | None):
             raise NotInitialized("No ledger on this repo. Run `agent-ledger init` or `agent-ledger join <code>`.")
     email = user_email(repo)
     return be, email, ms.resolve_actor(be, email)
+
+
+def signing_pubkey(repo: Path) -> str | None:
+    """Public SSH key from `git config user.signingkey`: a literal key, `key::<key>`, a .pub path, or a private
+    key path whose .pub sits next to it. Only ever reads public keys. None if nothing usable."""
+    v = git(repo, "config", "user.signingkey")
+    if not v:
+        return None
+    if v.startswith("key::"):
+        v = v[5:]
+    if v.startswith("ssh-") or v.startswith("ecdsa-") or v.startswith("sk-"):
+        return " ".join(v.split()[:2]) if len(v.split()) >= 2 else None
+    path = Path(v).expanduser()
+    for cand in (path, path.with_name(path.name + ".pub")):
+        try:
+            if cand.suffix == ".pub" and cand.is_file():
+                parts = cand.read_text().split()
+                if len(parts) >= 2 and parts[0].startswith(("ssh-", "ecdsa-", "sk-")):
+                    return " ".join(parts[:2])
+        except OSError:
+            pass
+    return None

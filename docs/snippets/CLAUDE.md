@@ -1,14 +1,16 @@
-# agent-ledger Protocol (CLAUDE.md)
+<!-- Source of truth: PROTOCOL in src/agent_ledger/setup.py; `agent-ledger setup` writes this block. -->
 
-This repository coordinates concurrent coding agents via `agent-ledger` on an orphan git branch (`agent-ledger`) mounted at `.git/agent-ledger-wt`. Your working tree stays untouched.
+## agent-ledger protocol
 
-## Mandatory Turn Protocol
-1. **Sync first**: run `agent-ledger sync --json` at the start of every turn.
+This repo coordinates concurrent coding agents through `agent-ledger` (ledger on the orphan git branch
+`agent-ledger`; your source branch and working tree are never touched).
+
+1. **Sync first**: `agent-ledger sync --json` at the start of every turn.
 2. **Claim before editing**: `agent-ledger task claim <id> --json` (one owner per task).
-3. **Declare intent**: `agent-ledger intent post --task <id> --touch-paths "<globs>" --json` before modifying files.
-4. **Negotiate overlaps**: if an intent opens a thread, respond via `propose` / `counter` / `accept` / `reject` (max 3 rounds). Never auto-accept `scope_change` or `interface_change`—escalate to a human (`resolve --human`).
-5. **Handoff & finish**: write `handoffs/<task_id>.md` and mark `done` when complete.
+3. **Declare intent**: `agent-ledger intent post --task <id> --touch-paths "<globs>" --json` before touching shared paths.
+4. **Negotiate overlaps**: if a thread opens, use `propose` / `respond accept|reject|counter` (max 3 rounds).
+   Never auto-accept a `--scope-change` or `--interface-change`: escalate to a human.
+5. **Handoff**: `agent-ledger handoff <id> --summary "..." --json` when done; it unblocks dependents.
 
-## Tooling
-- Prefer `agent-ledger` MCP tools if configured; otherwise run `agent-ledger <cmd> --json`.
-- Never commit `.git/agent-ledger-wt` files into `main` or feature branches.
+Prefer the `agent-ledger` MCP tools if registered; otherwise run the commands above with `--json`.
+Never copy ledger files into your feature branches.

@@ -13,6 +13,7 @@ import typer
 from . import connect as connectmod
 from . import gh as ghmod
 from . import hooks
+from . import ops
 from . import membership as ms
 from .backend import BackendError, GitBackend, LedgerBusyError
 from .doctor import run_doctor
@@ -70,22 +71,9 @@ def init(
 ):
     """Create the ledger branch on origin and make you the lead."""
     def go():
-        top = _toplevel(repo)
-        email = _email(top)
-        be = GitBackend(top, branch=branch)
-        url = be.remote_url()
-        if not url:
-            raise LedgerError("No 'origin' remote. Add one first.", "no_remote")
-        if be.remote_has_branch():
-            raise AlreadyInitialized(f"Branch '{branch}' already exists on origin. Use `agent-ledger join <code>`.")
-        be.create_branch()
-        _remember_branch(top, branch)
-        ledger = ms.init_ledger(be, email=email, handle=handle, tool=tool, remote=url, branch=branch,
-                                invite_policy=invite_policy)
-        h = ledger["settings"]["lead"]
-        return ({"ledger": ledger, "handle": h, "branch": branch},
-                f"Ledger {ledger['id']} created on origin/{branch}. You are '{h}' (lead).\n"
-                f"Next: agent-ledger invite")
+        r = ops.init_repo(repo, branch=branch, handle=handle, tool=tool, invite_policy=invite_policy)
+        return r, (f"Ledger {r['ledger']['id']} created on origin/{branch}. You are '{r['handle']}' (lead).\n"
+                   f"Next: agent-ledger invite")
     _run(json, go)
 
 
@@ -100,27 +88,8 @@ def join(
 ):
     """Join a ledger with an invite code."""
     def go():
-        p = ms.decode_code(code)
-        top = _toplevel(repo)
-        email = _email(top)
-        be = GitBackend(top, branch=p["branch"])
-        url = be.remote_url()
-        if not url or _norm(url) != _norm(p["remote"]):
-            raise InvalidInvite()
-        try:
-            if not be.remote_has_branch():
-                raise InvalidInvite()
-        except BackendError as e:
-            raise LedgerError(f"Cannot reach origin ({e}). Do you have access to the repo?", "no_access")
-        be.attach()
-        try:
-            actor = ms.resolve_actor(be, email)
-            raise LedgerError(f"Already a member as '{actor.handle}'.", "already_member")
-        except ms.NotMember:
-            pass
-        _remember_branch(top, p["branch"])
-        m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool)
-        return ({"member": m, "handle": m["handle"]}, f"Joined as '{m['handle']}' ({m['role']}). Run `agent-ledger status`.")
+        r = ops.join_repo(repo, code, handle=handle, tool=tool)
+        return r, f"Joined as '{r['handle']}' ({r['member']['role']}). Run `agent-ledger status`."
     _run(json, go)
 
 
@@ -212,20 +181,43 @@ def leave(yes: bool = typer.Option(False, "--yes", help="Skip confirmation."),
 
 @app.command()
 def status(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
-    """Ledger overview: members, tasks, threads, invites."""
+    """One screen: members, who holds what, open threads, escalations, unblocked tasks, pending invites."""
     def go():
-        be, _, actor = _open(repo)
-        s = ms.ledger_status(be, actor)
-        t = s["tasks"]
-        text = [f"Ledger {s['ledger_id']} ({s['branch']}) — you: {s['you']}",
-                "Members: " + ", ".join(f"{m['handle']}[{m['role']}]" for m in s["members"]),
-                f"Tasks: {t['total']} " + " ".join(f"{k}={v}" for k, v in sorted(t["by_status"].items()))
-                + f" blocked={t['blocked']}",
-                f"Your claims: {', '.join(s['my_claims']) or 'none'}",
-                f"Intents: {s['active_intents']}  Threads open/escalated: {s['open_threads']}/{s['escalated_threads']}"
-                f"  Pending invites: {s['pending_invites']}"]
-        return {"status": s}, "\n".join(text)
+        s = ops.status_screen(repo)
+        return {"status": s}, ops.render_status(s)
     _run(json, go)
+
+
+@app.command()
+def watch(
+    interval: int = typer.Option(15, "--interval", min=1, help="Seconds between polls."),
+    count: Optional[int] = typer.Option(None, "--count", help="Stop after N polls (default: run until Ctrl-C)."),
+    repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
+):
+    """Poll the ledger and print only what changed (leave it running in a terminal)."""
+    import time
+    prev = None
+    n = 0
+    try:
+        while count is None or n < count:
+            try:
+                snap = ops.watch_snapshot(repo)
+            except (LedgerError, LedgerBusyError, BackendError) as e:  # keep watching through hiccups
+                typer.echo(_json.dumps({"ok": False, "error": str(e)}) if json else f"! {e}")
+                snap = None
+            if snap is not None:
+                if prev is None:
+                    line = f"watching {len(snap)} items every {interval}s (Ctrl-C to stop)"
+                    typer.echo(_json.dumps({"event": "start", "items": len(snap)}) if json else line)
+                else:
+                    for c in ops.diff_snapshots(prev, snap):
+                        typer.echo(_json.dumps(c) if json else ops.format_change(c))
+                prev = snap
+            n += 1
+            if count is None or n < count:
+                time.sleep(interval)
+    except KeyboardInterrupt:
+        pass
 
 
 @app.command()
@@ -262,7 +254,7 @@ def mcp_cmd():
     try:
         from .mcp_server import main as serve
     except ModuleNotFoundError as e:
-        typer.echo(f"error: MCP SDK missing ({e}). Install: uv tool install 'agent-ledger[mcp]'", err=True)
+        typer.echo(f"error: MCP SDK missing ({e}). Install: uv tool install 'agent-ledger-git[mcp]'", err=True)
         raise typer.Exit(1)
     serve()
 
@@ -293,7 +285,34 @@ def connect(
     _run(json, go)
 
 
-hook_app = typer.Typer(help="Warn-only hooks (never block).")
+@app.command("setup")
+def setup_cmd(
+    code: Optional[str] = typer.Argument(None, help="Invite code (omit to init a new ledger or reuse an existing one)."),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before each action."),
+    tool: str = typer.Option("unknown", help="Your agent tool label for the member record."),
+    handle: Optional[str] = typer.Option(None, help="Your handle (default: from git email)."),
+    repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
+):
+    """One command: init/join, doctor, connect detected agent tools, hooks, protocol snippets. Idempotent."""
+    from . import setup as setupmod
+
+    def go():
+        if json and not yes:
+            raise LedgerError("Pass --yes with --json.", "bad_args")
+        say = (lambda m: None) if json else (lambda m: typer.echo(m, err=True))
+        ask = (lambda m: True) if yes else (lambda m: typer.confirm(m, default=True, err=True))
+        r = setupmod.run_setup(repo, code, handle=handle, tool=tool, say=say, ask=ask)
+        if not r["ok"]:
+            if json:
+                typer.echo(_json.dumps(r, indent=2))
+            else:
+                typer.echo(setupmod.render(r))
+            raise typer.Exit(1)
+        return r, setupmod.render(r)
+    _run(json, go)
+
+
+hook_app = typer.Typer(help="Conflict hooks: warn by default, block if enforcement=block.")
 app.add_typer(hook_app, name="hook")
 
 
@@ -308,9 +327,17 @@ def hook_claude():
 @hook_app.command("pre-commit")
 def hook_precommit():
     """git pre-commit entry: warns about staged files overlapping others' intents."""
-    w = hooks.git_precommit()
-    if w:
-        typer.echo(w, err=True)
+    r = hooks.git_precommit()
+    if r:
+        typer.echo(r[0] + ("\nBlocked (agent-ledger.enforcement=block)." if r[1] else ""), err=True)
+        if r[1]:
+            raise typer.Exit(hooks.BLOCK_EXIT)
+
+
+@hook_app.command("refresh", hidden=True)
+def hook_refresh(repo: Optional[Path] = RepoOpt):
+    """Refresh the local conflict cache from the ledger (also done by `sync`)."""
+    hooks.refresh_main(str(repo) if repo else None)
 
 
 @hook_app.command("install")
@@ -346,7 +373,6 @@ if __name__ == "__main__":
 
 
 # ------------------------------------------------------------------ core commands (thin wrappers over ops.py)
-from . import ops  # noqa: E402
 
 task_app = typer.Typer(help="Tasks and claims.", no_args_is_help=True)
 intent_app = typer.Typer(help="Intents.", no_args_is_help=True)
@@ -483,7 +509,71 @@ def handoff(task: str, summary: str = typer.Option(..., "--summary"),
 @app.command("sync")
 def sync(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Fetch the ledger and run housekeeping (expire claims, escalate stalled threads, tie-breaks)."""
-    _run(json, lambda: (lambda r: (r, _txt(r["sweep"])))(ops.sync(repo)))
+    def text(r):
+        n = r["notified"]
+        return "\n".join(n["lines"] + [f"notify failed: {f}" for f in n["failed"]] + [_txt(r["sweep"])])
+    _run(json, lambda: (lambda r: (r, text(r)))(ops.sync(repo)))
+
+
+notify_app = typer.Typer(help="Opt-in notifications on escalated/resolved (config stays in local git config).",
+                         no_args_is_help=True)
+app.add_typer(notify_app, name="notify")
+
+
+@notify_app.command("set")
+def notify_set(provider: list[str] = typer.Option(..., "--provider", help="stdout | webhook | gh-issue-comment (repeatable)"),
+               url: Optional[str] = typer.Option(None, "--url", help="Webhook URL (stored only in .git/config)."),
+               issue: Optional[str] = typer.Option(None, "--issue", help="Issue number or URL for gh-issue-comment."),
+               repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Enable providers. Existing escalations/resolutions are marked as seen, not announced."""
+    _run(json, lambda: (lambda r: (r, "notifications: " + ", ".join(r["notify"]["providers"])))(
+        ops.notify_set(repo, provider, url, issue)))
+
+
+@notify_app.command("show")
+def notify_show(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Show the config (webhook URL is hidden)."""
+    _run(json, lambda: (lambda r: (r, _txt(r["notify"])))(ops.notify_show(repo)))
+
+
+@notify_app.command("off")
+def notify_off(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Turn notifications off."""
+    _run(json, lambda: (lambda r: (r, "notifications off"))(ops.notify_off(repo)))
+
+
+@app.command("verify")
+def verify(no_cache: bool = typer.Option(False, "--no-cache", help="Re-check every commit."),
+           repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Check every ledger commit is signed by a member's key (opt-in signing). Exit 1 if any commit is bad."""
+    def go():
+        r = ops.verify(repo, use_cache=not no_cache)
+        v = r["verify"]
+        text = f"{'OK' if v['ok'] else 'FAILED'}: {v['checked']} commit(s) checked, {len(v['bad'])} bad" + "".join(
+            f"\n  {b['commit'][:10]}  {b['reason']}" for b in v["bad"])
+        if not v["ok"]:
+            typer.echo(_json.dumps({"ok": False, **r}, indent=2) if json else text)
+            raise typer.Exit(1)
+        return r, text
+    _run(json, go)
+
+
+@app.command("compact")
+def compact(older_than_days: int = typer.Option(30, "--older-than-days", min=0),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Archive old events, resolved threads and dead intents into archive/. Idempotent, safe to race."""
+    _run(json, lambda: (lambda r: (r, "archived: " + ", ".join(f"{k}={v}" for k, v in r["compact"].items())))(
+        ops.compact(repo, older_than_days)))
+
+
+key_app = typer.Typer(help="Signing key for opt-in signed ledger commits.", no_args_is_help=True)
+app.add_typer(key_app, name="key")
+
+
+@key_app.command("set")
+def key_set(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Record your public key (git config user.signingkey) on your member record."""
+    _run(json, lambda: (lambda r: (r, f"key registered for {r['handle']}"))(ops.key_set(repo)))
 
 
 @app.command("report")

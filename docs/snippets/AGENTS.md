@@ -1,16 +1,16 @@
-# agent-ledger Protocol (AGENTS.md)
+<!-- Source of truth: PROTOCOL in src/agent_ledger/setup.py; `agent-ledger setup` writes this block. -->
 
-<!-- Verified against Antigravity docs: AGENTS.md is auto-discovered from CWD up to repo root; MCP is configured via ~/.gemini/config/mcp_config.json (no project-root .mcp.json), so CLI --json is the universal fallback. -->
+## agent-ledger protocol
 
-This repository coordinates concurrent coding agents via `agent-ledger` on the orphan `agent-ledger` branch (`.git/agent-ledger-wt`). Your source branch and working tree remain untouched.
+This repo coordinates concurrent coding agents through `agent-ledger` (ledger on the orphan git branch
+`agent-ledger`; your source branch and working tree are never touched).
 
-## Mandatory Turn Protocol
-1. **Sync first**: run `agent-ledger sync --json` at the start of every turn.
-2. **Claim before editing**: `agent-ledger task claim <id> --json`.
-3. **Declare intent**: `agent-ledger intent post --task <id> --touch-paths "<globs>" --json` before editing shared paths or interfaces.
-4. **Negotiate overlaps**: if a thread opens, use `propose` / `counter` / `accept` / `reject` (max 3 rounds). Proposals flagged `scope_change` or `interface_change` require human `resolve --human`.
-5. **Handoff & finish**: record `handoffs/<task_id>.md` and mark the task `done`.
+1. **Sync first**: `agent-ledger sync --json` at the start of every turn.
+2. **Claim before editing**: `agent-ledger task claim <id> --json` (one owner per task).
+3. **Declare intent**: `agent-ledger intent post --task <id> --touch-paths "<globs>" --json` before touching shared paths.
+4. **Negotiate overlaps**: if a thread opens, use `propose` / `respond accept|reject|counter` (max 3 rounds).
+   Never auto-accept a `--scope-change` or `--interface-change`: escalate to a human.
+5. **Handoff**: `agent-ledger handoff <id> --summary "..." --json` when done; it unblocks dependents.
 
-## Tooling (Antigravity & CLI-only agents)
-- Use `agent-ledger` MCP tools if registered in `~/.gemini/config/mcp_config.json`; otherwise invoke `agent-ledger <cmd> --json` via shell.
-- Never copy or commit ledger state into `main` or feature branches.
+Prefer the `agent-ledger` MCP tools if registered; otherwise run the commands above with `--json`.
+Never copy ledger files into your feature branches.
