@@ -5,13 +5,14 @@ The actor is fixed at construction: an agent can never act for another handle.
 """
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import uuid
 from datetime import timedelta
 
+from . import compact as _compact
 from .backend import LedgerBackend, Tx, iso, parse
+from .overlap import files_vs_intents, paths_overlap  # noqa: F401
 from .errors import (AuthorityError, ClaimLost, InvalidStateError, NotFoundError,
                      StaleStateError)
 
@@ -29,16 +30,6 @@ def _hid(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
-def _base(p: str) -> str:
-    return p.rstrip("*").rstrip("/")
-
-
-def paths_overlap(a: str, b: str) -> bool:
-    """Glob/prefix overlap. No semantic analysis (by design)."""
-    if fnmatch.fnmatch(a, b) or fnmatch.fnmatch(b, a):
-        return True
-    x, y = _base(a), _base(b)
-    return x == y or x == "" or y == "" or x.startswith(y + "/") or y.startswith(x + "/")
 
 
 def _active(rec: dict, now) -> bool:
@@ -580,13 +571,29 @@ class Ledger:
         return [t for t in self.b.read_tx().list("threads") if status is None or t["status"] == status]
 
     def thread(self, tid: str) -> dict | None:
-        return self.b.read_tx().get("threads", tid)
+        tx = self.b.read_tx()
+        return tx.get("threads", tid) or next((t for t in _compact.read_archive(tx, "threads") if t["id"] == tid), None)
 
     def decisions(self) -> list[dict]:
         return sorted(self.b.read_tx().list("decisions"), key=lambda d: d["ts"])
 
     def events(self) -> list[dict]:
-        return sorted(self.b.read_tx().list("events"), key=lambda e: (e["ts"], e["id"]))
+        """All events, including those moved to archive/ by compact()."""
+        tx = self.b.read_tx()
+        return sorted(tx.list("events") + _compact.read_archive(tx, "events"), key=lambda e: (e["ts"], e["id"]))
+
+    def compact(self, older_than_days: int = 30) -> dict:
+        """Archive old events, resolved threads and dead intents. Idempotent and safe to race."""
+        def fn(tx):
+            self._member(tx)
+            return _compact.compact_tx(tx, self.me, older_than_days)
+        return self.b.transact("compact", fn)
+
+    def check_files(self, files: list[str]) -> list[dict]:
+        """Opt-in: which of these files (e.g. overlap.changed_files(repo)) fall in a peer's active intent."""
+        tx = self.b.read_tx()
+        peers = [i for i in tx.list("intents") if i["owner"] != self.me and _active(i, tx.now)]
+        return files_vs_intents(files, peers)
 
     def board(self) -> dict:
         tx = self.b.read_tx()

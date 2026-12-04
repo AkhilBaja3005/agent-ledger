@@ -19,6 +19,7 @@ Changing a kind or a field below needs a line in `docs/handoff/REQUESTS.md` and 
 | `release` | task id | none |
 | `leave` | handle | `released` (task ids) |
 | `key_set` | handle | none (the key itself is in `members/<handle>.json` as `ssh_pubkey`, never in events) |
+| `compacted` | `ledger` | `events`, `threads`, `intents` (counts archived) |
 | `intent` | task id | none |
 | `conflict` | task id | `with` (handles), `thread`, `tasks`, `reasons` |
 | `negotiation_opened` | thread id | `participants`, `tasks` |
@@ -34,6 +35,9 @@ Changing a kind or a field below needs a line in `docs/handoff/REQUESTS.md` and 
 `ledger.init` (subject ledger id), `invite.create` (invite id; `role`), `invite.revoke` (invite id), `member.join` (handle; `invite`), `member.leave` (handle; released/withdrawn lists).
 
 Known inconsistency: membership uses dotted names, core uses underscores. Do not rename without a REQUESTS entry; `report` and consumers must accept both until a migration is agreed.
+
+## Archive
+`archive/{events,threads,intents}-YYYYMM.jsonl` hold compacted records (one JSON per line). `Ledger.events()` and `Ledger.thread()` read them transparently; code that reads `events/` directly (e.g. `report.load_events_from_dir`) must also read `archive/events-*.jsonl`.
 
 ## Record files (one JSON per object)
 `ledger.json`, `members/<handle>.json`, `invites/<id>.json`, `tasks/<id>.json`, `intents/<id>.json`, `threads/<id>.json`, `decisions/<id>.json` plus `.md`, `handoffs/<task>.json` plus `.md`, `events/...`.
