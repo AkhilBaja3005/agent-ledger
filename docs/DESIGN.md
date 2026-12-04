@@ -104,3 +104,15 @@ Code = base64url(JSON `{v,ledger_id,remote,branch,invite_id,inviter,expires,emai
 
 ## 11. Open items for later phases
 Verify Antigravity docs; verify `gh` collaborator flags; decide presence implementation after prototyping.
+
+## Deviations
+Added by the phase2-3-cli session (2026-12-04). None change the architecture; all are additions or clarifications.
+
+1. **Invite error disclosure (section 9).** Forged, malformed, unknown-id and field-mismatched codes all return the single message `Invalid or expired invite.` Once every code field (ledger_id, inviter, role, expires, email, branch) matches the ledger record, the code is authentic, and specific reasons are returned (already used, revoked, expired, wrong email). Rationale: only a real code holder sees them.
+2. **`--grant-access` command.** `gh` has no collaborator subcommand. The command is `gh api -X PUT repos/<owner>/<repo>/collaborators/<user> -f permission=push` (flags checked against `gh api --help`; the endpoint itself is GitHub REST, not verified against a live repo). Requires `--github-user`; with `--json` it runs only when `--yes` is also given. github.com remotes only.
+3. **Settings.** `ledger.json` settings carry `invite_policy` (`members` default | `lead`) and `enforcement`. `invite --role lead` is lead-only. The last lead cannot `leave`.
+4. **Worktree creation.** Orphan branch is made with `git mktree` + `commit-tree` (no `git worktree add --orphan`, which needs git >= 2.42). `doctor` requires git >= 2.25.
+5. **Per-repo config.** The ledger branch name is stored in `git config agent-ledger.branch` after `init`/`join`.
+6. **Event paths.** `events` ids are `<yyyymmdd>/<ts>-<id>`, so the backend must support slashes in ids for that kind.
+7. **Temporary backend.** `src/agent_ledger/_temp_backend.py` stubs the section 4 interface. Lead replaces it by editing `backend.py` only. Extra GitBackend methods phase 2 needs: `remote_url`, `remote_has_branch`, `attached`, `create_branch`, `attach`, plus `branch`, `repo`, `wt` attributes.
+8. **Antigravity (verified 2026-12-04 from antigravity.google/docs and local `agy` 's `--help`).** MCP supported: `agy mcp add <name> <cmd> [args]`, or JSON `mcpServers` in `~/.gemini/config/mcp_config.json` / workspace `.agents/mcp_config.json`. AGENTS.md is read from the launch folder up to the repo root. No hook system verified; hooks stay Claude Code + git only.
