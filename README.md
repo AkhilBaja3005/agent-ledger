@@ -122,6 +122,10 @@ Every command takes `--json` for scripts and agents.
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [SECURITY.md](SECURITY.md)
 - Protocol blocks for agents: [docs/snippets/CLAUDE.md](docs/snippets/CLAUDE.md), [docs/snippets/AGENTS.md](docs/snippets/AGENTS.md)
 
+## License
+
+[MIT](LICENSE).
+
 ## Development
 
 ```bash

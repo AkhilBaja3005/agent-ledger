@@ -6,6 +6,8 @@ version = "0.0.1"
 description = "Git-backed, zero-server coordination layer for concurrent coding agents (claims, intents, negotiation)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "agent-ledger contributors" }]
 keywords = ["agents", "coding-agents", "git", "coordination", "mcp", "claude-code"]
 classifiers = [
@@ -20,7 +22,6 @@ classifiers = [
   "Topic :: Software Development :: Version Control :: Git",
 ]
 dependencies = ["typer>=0.12"]
-# license: intentionally not declared yet. Add a LICENSE file and `license = ...` before any upload.
 
 [project.urls]
 Homepage = "https://github.com/AkhilBaja3005/agent-ledger"
