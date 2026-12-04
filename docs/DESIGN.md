@@ -104,3 +104,11 @@ Code = base64url(JSON `{v,ledger_id,remote,branch,invite_id,inviter,expires,emai
 
 ## 11. Open items for later phases
 Verify Antigravity docs; verify `gh` collaborator flags; decide presence implementation after prototyping.
+
+## Deviations (core build)
+- **Retry cap raised to 25** (base 100 ms, full jitter, cap 2 s), not 5/8. With 6 writers each emitting 10 events, 12 tries left 10 of 60 events unwritten (`LedgerBusyError`). At 25: 60/60 events, 108 pushes, 41 rejected (38%), ~12 s, two identical runs. Cause: unfair backoff; a writer can lose repeatedly. A fairer scheme (queue/lock hint) is a possible later fix.
+- `LedgerBackend` is `now / sync / read_tx / transact`; records are `<kind>/<id>.json`, with `.md` copies for decisions and handoffs.
+- Presence tier (section 3) is NOT implemented yet; liveness comes from claim and intent TTLs only.
+- Threads merge: a new overlapping intent joins an existing open thread sharing any participant; the open proposal is marked stale so everyone re-accepts.
+- Claim `ts` is kept on renewal so tie-break uses the first claim time.
+- `claim_lost` events are written in a second best-effort transaction (the first rolls back).

@@ -195,7 +195,7 @@ class GitBackend:
     """
 
     def __init__(self, path: str, branch: str = "agent-ledger", remote: str = "origin",
-                 clock: Clock = utcnow, max_tries: int = 12, base_delay: float = 0.1,
+                 clock: Clock = utcnow, max_tries: int = 25, base_delay: float = 0.1,
                  max_delay: float = 2.0, seed: int | None = None):
         self.path, self.branch, self.remote = path, branch, remote
         self.clock, self.max_tries = clock, max_tries
