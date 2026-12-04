@@ -12,6 +12,10 @@ Rules checked, oldest commit first, against the key set as it was built up throu
 4. A commit that changes an existing member's `ssh_pubkey` must be signed by that member's old key
    or by a member whose role is `lead`.
 The root commit (empty tree, written by `init`) is skipped.
+5. Optional cutoff: `ledger.json` may hold `signing_start` (set by the lead with `enable_signing`). Commits
+   before the first commit that contains it are known-unsigned and are not checked. That commit itself must be
+   signed by a key whose member has role `lead`. `signing_start` may not change or disappear afterwards.
+Without a `signing_start`, every commit is checked.
 """
 from __future__ import annotations
 
@@ -45,6 +49,16 @@ def _members_at(cwd, sha: str) -> dict[str, dict]:
     return members
 
 
+def _start_at(cwd, sha: str):
+    r = _git(cwd, "show", f"{sha}:ledger.json")
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout).get("signing_start")
+    except ValueError:
+        return None
+
+
 def _key_blob(pubkey: str) -> str:
     return " ".join(pubkey.split()[:2])
 
@@ -61,8 +75,19 @@ def verify_ledger(wt_path: str, use_cache: bool = True) -> dict:
     checked = 0
     done = set(cache.read_text().split()) if (use_cache and cache.exists()) else set()
     parent_members: dict[str, dict] = {}
+    start = None
+    has_cutoff = _start_at(wt, commits[-1]) is not None if commits else False
     for sha in commits:
         members = _members_at(wt, sha)
+        now_start = _start_at(wt, sha)
+        is_cutoff = start is None and now_start is not None
+        before_cutoff = start is None and now_start is None and has_cutoff
+        start_changed = start is not None and now_start != start
+        if is_cutoff:
+            start = now_start
+        if before_cutoff:
+            parent_members = members
+            continue
         if sha in done:
             parent_members = members
             continue
@@ -75,6 +100,8 @@ def verify_ledger(wt_path: str, use_cache: bool = True) -> dict:
         for h, m in members.items():
             if h not in parent_members:
                 trusted[h] = m  # joiner signs own join
+        if is_cutoff:
+            trusted = {**members}  # the lead registers their key in the cutoff commit itself
         signers = [f'{m["email"]} {_key_blob(m["ssh_pubkey"])}' for m in trusted.values() if m.get("ssh_pubkey")]
         reason = None
         if not signers:
@@ -97,6 +124,13 @@ def verify_ledger(wt_path: str, use_cache: bool = True) -> dict:
                     reason = f"signer {principal} differs from committer {committer}"
                 else:
                     reason = _check_key_changes(parent_members, members, principal, _signer_key(trusted, principal))
+                    if reason is None and is_cutoff:
+                        signer = next((x for x in trusted.values()
+                                       if x.get("email", "").lower() == principal.lower()), None)
+                        if not (signer and signer.get("role") == "lead"):
+                            reason = "signing_start must be set in a commit signed by a lead"
+        if reason is None and start_changed:
+            reason = "signing_start changed or removed after it was set"
         if reason:
             bad.append({"commit": sha, "reason": reason})
         parent_members = members

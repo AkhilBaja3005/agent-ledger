@@ -410,6 +410,16 @@ def key_set(repo) -> dict:
     return {"handle": m["handle"], "ssh_pubkey_set": True}
 
 
+def signing_enable(repo) -> dict:
+    """Lead only: start signed history now on an existing ledger (older commits become known-unsigned)."""
+    top = toplevel(repo)
+    k = signing_pubkey(top)
+    if not k:
+        raise LedgerError("No usable public key: set `git config user.signingkey <path to .pub or ssh-ed25519 ...>`.",
+                          "no_key")
+    return {"signing_start": ledger(repo).enable_signing(k)}
+
+
 def migrate(repo, check_only: bool = False):
     """Upgrade the ledger format (lead only). `check_only` just reports the versions."""
     from . import migrate as mg

@@ -584,6 +584,13 @@ def key_set(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     _run(json, lambda: (lambda r: (r, f"key registered for {r['handle']}"))(ops.key_set(repo)))
 
 
+@key_app.command("enable-signing")
+def key_enable_signing(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Lead only: turn on signed history for an existing ledger. Older commits are treated as known-unsigned."""
+    _run(json, lambda: (lambda r: (r, "signing starts here; `agent-ledger verify` checks from this commit on"))(
+        ops.signing_enable(repo)))
+
+
 lead_app = typer.Typer(help="Lead role.", no_args_is_help=True)
 app.add_typer(lead_app, name="lead")
 

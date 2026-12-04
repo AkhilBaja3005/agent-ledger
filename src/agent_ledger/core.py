@@ -143,6 +143,27 @@ class Ledger:
             return m
         return self.b.transact(f"key {self.me}", fn)
 
+    def enable_signing(self, pubkey: str | None = None) -> dict:
+        """Lead only. Mark the point where signed commits start: `verify` treats history before this commit as
+        known-unsigned and checks this commit (it must be signed by a lead key) and everything after it. Pass
+        `pubkey` to register the lead's key in the same commit. Idempotent."""
+        def fn(tx):
+            m = self._member(tx)
+            if self.me != self.settings(tx)["lead"]:
+                raise AuthorityError("only the lead can enable signing on an existing ledger")
+            rec = tx.get("ledger", "ledger") or {"id": "L-local", "version": 1, "settings": {}}
+            if rec.get("signing_start"):
+                return rec["signing_start"]
+            key = (pubkey or m.get("ssh_pubkey") or "").strip()
+            if not key:
+                raise InvalidStateError("the lead needs a registered ssh public key (pass pubkey)")
+            tx.put("members", self.me, {**m, "ssh_pubkey": key})
+            rec["signing_start"] = {"by": self.me, "ts": iso(tx.now)}
+            tx.put("ledger", "ledger", rec)
+            tx.emit(self.me, "signing_enabled", "ledger", {"by": self.me})
+            return rec["signing_start"]
+        return self.b.transact("enable signing", fn)
+
     def create_task(self, id: str, title: str, deps: list[str] | None = None) -> dict:
         if len(title) > MAX_TITLE:
             raise InvalidStateError(f"task title too long ({len(title)} chars, max {MAX_TITLE})")
