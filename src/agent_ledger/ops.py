@@ -147,17 +147,49 @@ def handoff(repo, task, summary, contracts=None, gotchas=None, followups=None, a
     return ledger(repo).handoff(task, summary, list(contracts or []), list(gotchas or []), list(followups or []))
 
 
+SWEEP_INTERVAL_S = 600
+SWEEP_STAMP = "agent-ledger-sweep.json"  # local only (inside .git); never written to the ledger
+
+
+def _sweep_stamp_path(top: Path) -> Path:
+    from . import hooks
+    return hooks.cache_path(top, SWEEP_STAMP)
+
+
+def _last_sweep(top: Path) -> float | None:
+    try:
+        return float(json.loads(_sweep_stamp_path(top).read_text())["at"])
+    except Exception:  # noqa: BLE001  missing or corrupt stamp means "never swept"
+        return None
+
+
+def _record_sweep(top: Path, at: float) -> None:
+    try:
+        _sweep_stamp_path(top).write_text(json.dumps({"at": at}))
+    except OSError:
+        pass
+
+
 def sync(repo):
+    """Fetch, then sweep (escalate stalled/offline threads, expire claims) if the last sweep here was more than
+    SWEEP_INTERVAL_S ago. Sweeping writes a ledger commit, so it is throttled; the time lives in the local cache."""
     L = ledger(repo)
+    top = toplevel(repo)
     L.b.sync()
-    res = L.sweep()
+    now = L.b.now().timestamp()
+    last = _last_sweep(top)
+    if last is None or now - last >= SWEEP_INTERVAL_S or now < last:  # now < last: clock moved back, sweep
+        res = {**L.sweep(), "swept": True}
+        _record_sweep(top, now)
+    else:
+        res = {"released": [], "escalated": [], "tiebroken": [], "swept": False}
     try:
         from . import hooks
-        hooks.write_cache(toplevel(repo), hooks.build_cache(L.b, L.me, synced=True))
+        hooks.write_cache(top, hooks.build_cache(L.b, L.me, synced=True))
     except Exception:  # noqa: BLE001  cache is best effort
         pass
     from . import notify
-    note = notify.process(toplevel(repo), L.b, L.events())
+    note = notify.process(top, L.b, L.events())
     return {"notified": note, "sweep": res, "board": {k: v for k, v in L.board().items() if k in ("ready", "decisions")}}
 
 
