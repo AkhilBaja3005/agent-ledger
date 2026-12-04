@@ -1,0 +1,106 @@
+# agent-ledger DESIGN (Phase 0)
+
+## 1. Substrate decision
+
+**Decision: build a minimal own substrate (one JSON file per object, push-rejection as the atomic primitive). Do not adopt Beads, dibs, tl or taskops.** Keep a `LedgerBackend` interface so a mature substrate can be adapted later.
+
+Evaluation basis: READMEs and repo metadata read via `gh api` on 2026-12-04. The candidates were NOT installed or run. They are Go binaries (or need a server) and the install route is an unverified binary download. The own-substrate decision rests on the docs plus the push-rejection spike in section 2, not on running the candidates.
+
+| Tool | Git-only, no server | 6 concurrent writers | CLI + JSON | Install for non-expert | Verdict |
+|---|---|---|---|---|---|
+| Beads (`bd`) | Partly. Dolt DB; sync via `refs/dolt/data` on the git remote. Default embedded mode is single-writer; multi-writer needs `dolt sql-server`. | Claim is atomic inside one DB, not across clones. Merge is Dolt cell-level, not push-rejection. | Yes | brew / npm / script; Go binary | Rejected: Dolt, not plain-text git; cross-machine claim atomicity unproven. |
+| dibs | Local claim files under an advisory lock. Shares state via `git pull`; no cross-clone atomic claim. | Race window between clones. | Yes | `go install` / docker | Rejected as substrate. Good prior art for hooks and TTL claims. |
+| tl | Files in `.tl/`, "no automatic push", leases. | Merge conflicts or double claims resolved by humans. | Yes | brew / script | Rejected: no push-rejection atomicity. |
+| taskops | Needs `taskops serve`. | Server arbitrates. | Yes | `uv tool install` | Rejected: violates no-server. |
+| grite, agent-sync, balls, Wasteland | Not evaluated in depth. Out of Phase 0 time; revisit if the own substrate hurts. | | | | Not evaluated. |
+
+Why own: the product's novelty is the negotiation protocol, which needs claim and thread state changes to be atomic across clones. Only push rejection gives that with git alone. The substrate is about 300 lines (fetch, reset, check, write, commit, push, retry). Install is pure Python (`uv tool install`), no Go toolchain.
+
+Risk of this choice: we own the claim, lease and presence code. Mitigation: `LedgerBackend` interface, tests parameterised over two backends.
+
+## 2. Spike result (`spikes/push_claim_spike.py`)
+
+Bare remote, N clones, threads. Phase A: all N claim `T-same`. Phase B: each claims `T-<self>`. Retry with jittered exponential backoff, up to 12 tries.
+
+| N | exactly 1 winner | all distinct claims succeed | pushes | rejected | rejection rate | elapsed |
+|---|---|---|---|---|---|---|
+| 2 | yes | yes | 5 | 2 | 40% | 0.6s |
+| 6 | yes | yes | 27 | 20 | 74% | 2.2s |
+| 10 | yes | yes | 54 | 43 | 80% | 3.8s |
+
+Single run each; not a statistical result. Takeaway: retries are the normal case at N=6, and correctness holds. Cap of 5 tries from the brief is too low for a simultaneous start of 6 distinct claims; DESIGN sets **max 8 tries**, base 50 ms, factor 2, full jitter, cap 1.6 s (to be confirmed in the Phase 4 push storm).
+
+## 3. Architecture
+
+- Shared branch `agent-ledger` (name configurable) on the repo's `origin`. Accessed through a git worktree at `<repo>/.git/agent-ledger-wt` (inside `.git`, so the user's tree and branch are untouched). Branch is an orphan: no source history mixed in.
+- Python 3.11+, typer CLI, official MCP SDK. All logic in a `core` package; CLI and MCP are thin wrappers.
+- Write protocol (`LedgerBackend.transact`): `fetch` -> `reset --hard origin/branch` -> run check+mutate callback on fresh state -> commit -> `push`. Rejected: loop with backoff. Callback may return ABORT (no commit). After max tries: `LedgerBusyError`.
+- Reads: `sync()` = fetch + reset. Called at turn start, before claim, before intent, before acting on an accepted proposal. Never act on cached state: `transact` always re-reads.
+- Two tiers: durable records (committed JSON/MD) and presence (`presence/<handle>.json`, TTL 90 s, written to the worktree but excluded from commits via `.gitignore` on the branch and shared only through a `presence` refs-free file push every ~60 s using `--force-with-lease` on a separate branch `agent-ledger-presence`). Presence loss is harmless; claims have their own TTL (default 4 h, renewable) and are what matters.
+- One file per object; ids are `<prefix>-<8 hex>` (random), so concurrent creates never collide.
+- Clock: all times UTC ISO8601 from local clock; `doctor` warns on skew > 60 s vs the git remote `Date` header or last commit. Expiry is evaluated at read time.
+
+### Layout on the ledger branch
+```
+ledger.json                 # id, version, settings (invite_policy, enforcement, lead)
+members/<handle>.json
+invites/<id>.json
+tasks/<id>.json             # id,title,deps[],status,claim{owner,ts,expires},handoff_id
+intents/<id>.json
+threads/<id>.json           # participants, rounds, status, messages[] (ordered)
+decisions/<id>.md           # human-readable, front-matter + body
+handoffs/<task_id>.md
+events/<yyyymmdd>/<ts>-<id>.json   # append-only, one file per event
+```
+
+## 4. LedgerBackend interface
+
+```python
+class LedgerBackend(Protocol):
+    def sync(self) -> None
+    def read(self, kind: str, id: str) -> dict | None
+    def list(self, kind: str) -> list[dict]
+    def transact(self, message: str, fn: Callable[[Tx], T]) -> T   # atomic, retried
+    # Tx: read/list/put/delete on fresh state; raise Abort(reason) to stop
+    def now(self) -> datetime
+```
+Implementations: `GitBackend` (own substrate), `MemoryBackend` (tests; in-process lock simulating push rejection with a version counter). All negotiation logic depends only on this.
+
+## 5. Identity and authority
+Handle from `git config user.email` mapped through `members/*.json`. Every write goes through `Actor(handle)`; core functions take the actor and reject any message whose `author != actor.handle` or acts on another member's claim. Scoped authority: agent may swap/defer tasks; a message flagged `scope_change` or `interface_change` can only be resolved by a human (`resolve --human`), never auto-accepted. Note: no cryptographic signing; handles are trust-based inside the team (non-goal: auth).
+
+## 6. Message schemas (JSON)
+Common: `id, thread, type, author, ts, round, refs[task ids], rationale (<=500 chars)`.
+- `propose`: `plan` (task id -> {owner, action: keep|defer|swap|split, paths}), `flags: {scope_change, interface_change}`
+- `counter`: like propose, supersedes the open proposal
+- `accept` / `reject`: `proposal` id, `proposal_rev` (hash of proposal; stale rev => abort)
+- `escalate`: `to` handle(s), `reason`
+
+Other records: Member `{handle,email,tool,role,last_seen,invited_by}`; Invite `{id,inviter,email?,role,expires,status,accepted_by?}`; Intent `{id,task,owner,touch_paths,touch_interfaces,avoid_paths,expires}`; Handoff `{task,author,summary,contracts,gotchas,followups}`; Decision `{id,thread,outcome,rationale,alternatives,affected_tasks,participants[{handle,human}]}`; Event `{id,ts,actor,kind,subject,data}`.
+
+## 7. State machines
+**Task**: `open -> claimed -> in_progress -> done`; `claimed -> open` on release/expiry; `blocked` is derived (any dep not `done`).
+**Intent**: `active -> expired|withdrawn|done`.
+**Thread**: `open(round r) -> resolved | escalated`.
+- New intent overlaps (glob match on touch_paths or touch_interfaces; or dependency on peer's task) -> open thread, participants = owners of all overlapping active intents + poster.
+- Round r: a proposal is open. Accepted when ALL participants have `accept` with the current `proposal_rev`. Any `reject` or `counter` -> round r+1 (counter becomes the new proposal). Round > 3 -> `escalated` to the lead (or to the participants' humans if no lead).
+- Flagged scope/interface proposals: skip agent accept; status `escalated` immediately.
+- Participant offline (no presence and claims expired): thread escalates after `thread_ttl` (default 30 min) instead of hanging.
+- Resolution writes `decisions/<id>.md` + events in the same commit as the thread status change.
+
+## 8. Tie-break (deterministic)
+No agreement and no human answer within `escalation_ttl`: earliest claim timestamp wins the contested paths; equal timestamps -> lowest handle alphabetically. Losers' intents are marked `deferred` with the decision record citing the rule.
+
+## 9. Invites
+Code = base64url(JSON `{v,ledger_id,remote,branch,invite_id,inviter,expires,email?,role}`). No secrets. Ledger record is the source of truth: join checks `invites/<id>` exists, is `pending`, unexpired, and `ledger_id`/`inviter` match the record. Single-use: accepting is a `transact` that flips `pending -> accepted` and creates `members/<handle>`; races lose via push rejection. Errors for forged codes are one generic message. `--grant-access` shows the `gh api` call and requires confirmation; verify flags with `gh --help` at implementation time.
+
+## 10. Risks
+1. Push contention at scale: ~75% rejection at N=6 in a burst; fine functionally, costs seconds. Mitigation: backoff tuning, batching events per transaction.
+2. Own substrate maintenance burden and bugs in lease/expiry logic; adapter allows replacement.
+3. Trust-based identity: any member can edit raw files in the ledger branch directly; handles are not enforced cryptographically.
+4. Clock skew affects TTL and tie-break; `doctor` check only warns.
+5. Presence design (separate branch) is the least validated part; if it misbehaves, fall back to claims-only liveness.
+6. Antigravity CLI MCP and AGENTS.md support unverified; CLI-only fallback required.
+
+## 11. Open items for later phases
+Verify Antigravity docs; verify `gh` collaborator flags; decide presence implementation after prototyping.
