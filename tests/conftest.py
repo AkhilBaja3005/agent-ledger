@@ -13,11 +13,14 @@ from tests.harness import SimCluster
 
 def _try_import_core() -> dict[str, Any] | None:
     """Attempt to import core agent-ledger modules when merged into main."""
-    try:
-        import agent_ledger  # type: ignore[import-not-found]
-    except ImportError:
-        return None
-    return {"agent_ledger": agent_ledger}
+    for mod_name in ("agent_ledger.core", "agent_ledger.backend", "agent_ledger.backends"):
+        try:
+            mod = __import__(mod_name, fromlist=["LedgerBackend"])
+            if hasattr(mod, "LedgerBackend") or hasattr(mod, "GitBackend"):
+                return {"module": mod}
+        except ImportError:
+            continue
+    return None
 
 
 @pytest.fixture(params=[2, 6, 10], ids=["N=2", "N=6", "N=10"])
