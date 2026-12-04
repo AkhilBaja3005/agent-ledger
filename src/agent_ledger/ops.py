@@ -10,6 +10,7 @@ from pathlib import Path
 from . import membership as ms
 from .backend import BackendError, GitBackend
 from .core import Ledger
+from . import secrets_scan
 from .errors import AlreadyInitialized, InvalidInvite, LedgerError
 from .session import (DEFAULT_BRANCH, open_ledger, remember_branch, signing_pubkey, toplevel, user_email)
 
@@ -86,7 +87,9 @@ def task_list(repo):
     return {"tasks": L.board()["tasks"]}
 
 
-def intent_post(repo, task, touch_paths=None, touch_interfaces=None, avoid_paths=None, ttl_s=None):
+def intent_post(repo, task, touch_paths=None, touch_interfaces=None, avoid_paths=None, ttl_s=None,
+                allow_secret=False):
+    secrets_scan.guard(allow_secret, touch_paths, touch_interfaces, avoid_paths, what="intent")
     L = ledger(repo)
     r = L.post_intent(task, _csv(touch_paths), _csv(touch_interfaces), _csv(avoid_paths), ttl_s)
     return {"intent": r["intent"], "conflicts": r["conflicts"], "thread": r["thread"],
@@ -109,24 +112,29 @@ def threads_list(repo, status=None):
     return {"threads": ledger(repo).threads(status)}
 
 
-def propose(repo, thread, plan, rationale, scope_change=False, interface_change=False):
+def propose(repo, thread, plan, rationale, scope_change=False, interface_change=False, allow_secret=False):
+    secrets_scan.guard(allow_secret, plan, rationale, what="proposal")
     th = ledger(repo).propose(thread, _json(plan, "plan") or {}, rationale,
                               {"scope_change": scope_change, "interface_change": interface_change})
     return {"thread": th, "status": th["status"], "rev": (th["proposal"] or {}).get("rev")}
 
 
-def respond(repo, thread, type, rev, rationale="", plan=None, scope_change=False, interface_change=False):
+def respond(repo, thread, type, rev, rationale="", plan=None, scope_change=False, interface_change=False,
+            allow_secret=False):
+    secrets_scan.guard(allow_secret, plan, rationale, what="response")
     th = ledger(repo).respond(thread, type, rationale, rev, _json(plan, "plan"),
                               {"scope_change": scope_change, "interface_change": interface_change})
     return {"thread": th, "status": th["status"], "rev": (th["proposal"] or {}).get("rev")}
 
 
-def escalate(repo, thread, reason):
+def escalate(repo, thread, reason, allow_secret=False):
+    secrets_scan.guard(allow_secret, reason, what="escalation reason")
     th = ledger(repo).escalate(thread, reason)
     return {"thread": th, "status": th["status"]}
 
 
-def resolve(repo, thread, outcome, rationale, plan=None):
+def resolve(repo, thread, outcome, rationale, plan=None, allow_secret=False):
+    secrets_scan.guard(allow_secret, outcome, rationale, plan, what="resolution")
     return {"decision": ledger(repo).resolve_human(thread, outcome, rationale, _json(plan, "plan"))}
 
 
@@ -134,7 +142,8 @@ def tiebreak(repo, thread, force=False):
     return {"decision": ledger(repo).tiebreak(thread, force)}
 
 
-def handoff(repo, task, summary, contracts=None, gotchas=None, followups=None):
+def handoff(repo, task, summary, contracts=None, gotchas=None, followups=None, allow_secret=False):
+    secrets_scan.guard(allow_secret, summary, contracts, gotchas, followups, what="handoff")
     return ledger(repo).handoff(task, summary, list(contracts or []), list(gotchas or []), list(followups or []))
 
 

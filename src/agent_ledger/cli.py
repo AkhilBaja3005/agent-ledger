@@ -420,10 +420,11 @@ def intent_post(task: str = typer.Option(..., "--task"),
                 touch_interfaces: Optional[str] = typer.Option(None, "--touch-interfaces"),
                 avoid_paths: Optional[str] = typer.Option(None, "--avoid-paths"),
                 ttl_s: Optional[int] = typer.Option(None, "--ttl-s"),
+                allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
                 repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Post intent; opens a negotiation thread if it overlaps a peer's."""
     def go():
-        r = ops.intent_post(repo, task, touch_paths, touch_interfaces, avoid_paths, ttl_s)
+        r = ops.intent_post(repo, task, touch_paths, touch_interfaces, avoid_paths, ttl_s, allow_secret)
         return r, (f"conflict: thread {r['thread_id']}" if r["thread_id"] else "intent posted, no conflicts")
     _run(json, go)
 
@@ -455,10 +456,11 @@ def propose(thread: str, plan: str = typer.Option("{}", help='JSON: {"TASK": {"a
             rationale: str = typer.Option(..., "--rationale"),
             scope_change: bool = typer.Option(False, "--scope-change"),
             interface_change: bool = typer.Option(False, "--interface-change"),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Propose a plan on a thread. Scope/interface changes escalate to a human."""
     _run(json, lambda: (lambda r: (r, f"thread {r['status']}, rev {r['rev']}"))(
-        ops.propose(repo, thread, plan, rationale, scope_change, interface_change)))
+        ops.propose(repo, thread, plan, rationale, scope_change, interface_change, allow_secret)))
 
 
 @app.command("respond")
@@ -468,17 +470,19 @@ def respond(thread: str, type: str = typer.Argument(..., help="accept | reject |
             plan: Optional[str] = typer.Option(None, help="JSON plan (counter only)."),
             scope_change: bool = typer.Option(False, "--scope-change"),
             interface_change: bool = typer.Option(False, "--interface-change"),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Accept, reject or counter the current proposal."""
     _run(json, lambda: (lambda r: (r, f"thread {r['status']}, rev {r['rev']}"))(
-        ops.respond(repo, thread, type, rev, rationale, plan, scope_change, interface_change)))
+        ops.respond(repo, thread, type, rev, rationale, plan, scope_change, interface_change, allow_secret)))
 
 
 @app.command("escalate")
 def escalate(thread: str, reason: str = typer.Option(..., "--reason"),
+             allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
              repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Escalate a thread to the lead / humans."""
-    _run(json, lambda: (lambda r: (r, "escalated"))(ops.escalate(repo, thread, reason)))
+    _run(json, lambda: (lambda r: (r, "escalated"))(ops.escalate(repo, thread, reason, allow_secret)))
 
 
 @app.command("resolve")
@@ -487,10 +491,11 @@ def resolve(thread: str, outcome: str = typer.Option(..., "--outcome"),
             plan: Optional[str] = typer.Option(None, help="JSON plan to apply."),
             tiebreak: bool = typer.Option(False, "--tiebreak", help="Apply the deterministic tie-break instead."),
             force: bool = typer.Option(False, "--force", help="With --tiebreak: skip the escalation wait."),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Record a human decision on an escalated thread (lead/escalation target), or --tiebreak."""
     def go():
-        r = ops.tiebreak(repo, thread, force) if tiebreak else ops.resolve(repo, thread, outcome, rationale, plan)
+        r = ops.tiebreak(repo, thread, force) if tiebreak else ops.resolve(repo, thread, outcome, rationale, plan, allow_secret)
         return r, f"decision {r['decision']['id']}"
     _run(json, go)
 
@@ -500,10 +505,11 @@ def handoff(task: str, summary: str = typer.Option(..., "--summary"),
             contract: list[str] = typer.Option([], "--contract", help="Repeatable."),
             gotcha: list[str] = typer.Option([], "--gotcha"),
             followup: list[str] = typer.Option([], "--followup"),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Finish a task: record what changed, contracts, gotchas, follow-ups. Unblocks dependents."""
     _run(json, lambda: (lambda r: (r, f"done; unblocked: {', '.join(r['unblocked']) or 'none'}"))(
-        ops.handoff(repo, task, summary, contract, gotcha, followup)))
+        ops.handoff(repo, task, summary, contract, gotcha, followup, allow_secret)))
 
 
 @app.command("sync")
