@@ -32,7 +32,7 @@ def _bin(tmp: Path, **scripts) -> Path:
 
 def _env(tmp, fakebin, with_tools=True):
     venv = str(Path(sys.executable).parent)
-    path = os.pathsep.join(([str(fakebin)] if with_tools else []) + [venv, "/usr/bin", "/bin", "/usr/local/bin"])
+    path = os.pathsep.join(([str(fakebin)] if with_tools else []) + [venv, "/usr/bin", "/bin"])
     return {**os.environ, "PATH": path, "AGY_LOG": str(tmp / "agy.log")}
 
 

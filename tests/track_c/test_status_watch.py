@@ -9,7 +9,7 @@ from pathlib import Path
 from agent_ledger import ops
 
 VENV = str(Path(sys.executable).parent)
-ENV = {**os.environ, "PATH": os.pathsep.join([VENV, "/usr/bin", "/bin", "/usr/local/bin"])}
+ENV = {**os.environ, "PATH": os.pathsep.join([VENV, "/usr/bin", "/bin"])}
 
 FIXED = {
     "ledger_id": "L-test", "branch": "agent-ledger", "you": "lead", "settings": {"enforcement": "warn"},

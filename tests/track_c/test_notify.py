@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 VENV = str(Path(sys.executable).parent)
-ENV = {**os.environ, "PATH": os.pathsep.join([VENV, "/usr/bin", "/bin", "/usr/local/bin"])}
+ENV = {**os.environ, "PATH": os.pathsep.join([VENV, "/usr/bin", "/bin"])}
 SECRET = "hook-secret-xyz123"
 
 

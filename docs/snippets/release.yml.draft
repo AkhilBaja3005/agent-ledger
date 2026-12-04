@@ -1,0 +1,32 @@
+# DRAFT for .github/workflows/release.yml (Track A owns .github). Not active until A adds it and the user approves.
+# Publishing uses PyPI trusted publishing (no API token stored anywhere). Pin actions by SHA before use (A6).
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "testpypi or pypi"
+        default: testpypi
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4          # pin SHA
+      - uses: astral-sh/setup-uv@v5        # pin SHA
+      - run: uv build
+      - uses: actions/upload-artifact@v4   # pin SHA
+        with: { name: dist, path: dist/ }
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}      # protect with required reviewers in repo settings
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4 # pin SHA
+        with: { name: dist, path: dist/ }
+      - uses: pypa/gh-action-pypi-publish@release/v1   # pin SHA
+        with:
+          repository-url: ${{ inputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || '' }}

@@ -12,7 +12,7 @@ from conftest import git
 from agent_ledger import hooks
 
 VENV = str(Path(sys.executable).parent)
-ENV = {**os.environ, "PATH": os.pathsep.join([VENV, "/usr/bin", "/bin", "/usr/local/bin"])}
+ENV = {**os.environ, "PATH": os.pathsep.join([VENV, "/usr/bin", "/bin"])}
 
 
 def cli(repo, *args, ok=True):

@@ -254,7 +254,7 @@ def mcp_cmd():
     try:
         from .mcp_server import main as serve
     except ModuleNotFoundError as e:
-        typer.echo(f"error: MCP SDK missing ({e}). Install: uv tool install 'agent-ledger[mcp]'", err=True)
+        typer.echo(f"error: MCP SDK missing ({e}). Install: uv tool install 'agent-ledger-git[mcp]'", err=True)
         raise typer.Exit(1)
     serve()
 

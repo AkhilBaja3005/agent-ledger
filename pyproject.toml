@@ -1,9 +1,31 @@
 [project]
-name = "agent-ledger"
+# "agent-ledger" is taken on PyPI by an unrelated project (checked 2026-12-04), so the distribution is
+# "agent-ledger-git". The command (`agent-ledger`) and the import package (`agent_ledger`) are unchanged.
+name = "agent-ledger-git"
 version = "0.1.0"
-description = "Git-backed coordination layer for coding agents"
+description = "Git-backed, zero-server coordination layer for concurrent coding agents (claims, intents, negotiation)"
+readme = "README.md"
 requires-python = ">=3.11"
+authors = [{ name = "agent-ledger contributors" }]
+keywords = ["agents", "coding-agents", "git", "coordination", "mcp", "claude-code"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Version Control :: Git",
+]
 dependencies = ["typer>=0.12"]
+# license: intentionally not declared yet. Add a LICENSE file and `license = ...` before any upload.
+
+[project.urls]
+Homepage = "https://github.com/AkhilBaja3005/agent-ledger"
+Repository = "https://github.com/AkhilBaja3005/agent-ledger"
+Issues = "https://github.com/AkhilBaja3005/agent-ledger/issues"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2"]
@@ -18,3 +40,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_ledger"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/agent_ledger", "README.md", "pyproject.toml", "docs"]
