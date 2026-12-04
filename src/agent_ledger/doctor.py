@@ -27,7 +27,7 @@ def _git(repo, *a):
     return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
 
 
-SHARED_EMAIL = re.compile(r"(noreply|no-reply|@example\.(com|org|net)$|^(admin|root)@)", re.I)
+SHARED_EMAIL = re.compile(r"(noreply(?!\.github\.com)|no-reply|@example\.(com|org|net)$|^(admin|root)@)", re.I)
 EMAIL_FIX = 'git config user.email "you@yourcompany.com"   # your own address, unique per person'
 
 

@@ -80,3 +80,9 @@ def test_setup_missing_email(world, tmp_path):
     out = json.loads(r.stdout)
     assert not out["ok"]
     assert out["actions"][0]["name"] == "email" and out["actions"][0]["status"] == "failed"
+
+
+def test_github_noreply_address_is_not_shared_looking():
+    from agent_ledger.doctor import SHARED_EMAIL
+    assert not SHARED_EMAIL.search("12345+alice@users.noreply.github.com")
+    assert SHARED_EMAIL.search("noreply@acme.com")
