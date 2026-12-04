@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from agent_ledger.errors import InvalidStateError
 
 from agent_ledger import CloneBackend, Ledger
 from agent_ledger.report import summarize_events
@@ -83,14 +84,15 @@ def test_adversarial_member_writes_100kb_text(tmp_path: Path) -> None:
     alice, bob = c["alice"], c["bob"]
     big_text = "X" * (100 * 1024)  # 100 KB
     alice.create_task("A", "task A")
-    task_b = bob.create_task("B", big_text)
+    with pytest.raises(InvalidStateError):
+        bob.create_task("B", big_text)  # titles are capped at 500 chars
+    bob.create_task("B", "task B")
     alice.claim("A")
     bob.claim("B")
     alice.post_intent("A", ["src/a.py"])
     tid = bob.post_intent("B", ["src/a.py"])["thread"]["id"]
     th = bob.propose(tid, {"B": {"action": "keep"}}, big_text)
-    # Today: task title has no size limit (100 KB stored), whereas thread message rationale is truncated to 500 chars
-    assert len(task_b["title"]) == 100 * 1024
+    # thread message rationale is truncated to 500 chars
     assert len(th["messages"][-1]["rationale"]) == 500
     assert len(alice.thread(tid)["messages"][-1]["rationale"]) == 500
 

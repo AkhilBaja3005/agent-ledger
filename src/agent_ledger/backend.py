@@ -287,6 +287,7 @@ class CloneBackend:
                  f"+refs/heads/{self.branch}:refs/remotes/{self.remote}/{self.branch}", check=False)
             if self._has_remote_branch():
                 _git(self.path, "reset", "-q", "--hard", f"{self.remote}/{self.branch}")
+                _git(self.path, "clean", "-fdq")  # drop untracked leftovers of a killed write
 
     def read_tx(self) -> Tx:
         self.sync()
@@ -381,7 +382,7 @@ class GitBackend(CloneBackend):
         _git(repo, "update-ref", f"refs/heads/{self.branch}", c)
         _git(repo, "push", "-q", self.remote, f"{self.branch}:{self.branch}")
         _git(repo, "fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{self.remote}/{self.branch}")
-        _git(repo, "branch", "-q", "--set-upstream-to", f"{self.remote}/{self.branch}", self.branch)
+        _git(repo, "branch", "-q", "--set-upstream-to", f"{self.remote}/{self.branch}", self.branch, check=False)
         self._add_worktree()
 
     def attach(self) -> None:

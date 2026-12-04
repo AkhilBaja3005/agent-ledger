@@ -149,15 +149,7 @@ def _assert_clean_recovery(bare: Path, alice_dir: Path, step: str) -> None:
     "step",
     [
         "after_fetch",
-        pytest.param(
-            "after_write",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="CloneBackend.sync() runs git reset --hard without git clean -fd; "
-                "untracked files from a crash after write leak into the next transaction "
-                "(see docs/handoff/REQUESTS.md)",
-            ),
-        ),
+        "after_write",
         "after_commit",
         "before_push",
         "during_push",

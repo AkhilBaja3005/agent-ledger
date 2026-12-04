@@ -92,11 +92,6 @@ def test_two_remotes_uses_origin_cleanly(tmp_path: Path) -> None:
     assert not _has_unhandled_exception(res2), f"Unhandled exception: {res2.exception!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GitBackend.create_branch() raises unhandled CalledProcessError on "
-    "`git branch --set-upstream-to` in a shallow clone (see docs/handoff/REQUESTS.md)",
-)
 def test_shallow_clone_init_and_operations(tmp_path: Path) -> None:
     bare = _init_bare(tmp_path / "bare.git")
     _seed_bare_with_commit(tmp_path, bare)

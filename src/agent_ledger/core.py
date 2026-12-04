@@ -17,6 +17,7 @@ from .overlap import files_vs_intents, paths_overlap  # noqa: F401
 from .errors import (AuthorityError, ClaimLost, InvalidStateError, NotFoundError,
                      StaleStateError)
 
+MAX_TITLE = 500
 DEFAULTS = {
     "lead": None,
     "round_cap": 3,
@@ -114,6 +115,9 @@ class Ledger:
         return self.b.transact(f"key {self.me}", fn)
 
     def create_task(self, id: str, title: str, deps: list[str] | None = None) -> dict:
+        if len(title) > MAX_TITLE:
+            raise InvalidStateError(f"task title too long ({len(title)} chars, max {MAX_TITLE})")
+
         def fn(tx):
             self._member(tx)
             if tx.get("tasks", id):
