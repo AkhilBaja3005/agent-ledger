@@ -27,6 +27,21 @@ def _git(repo, *a):
     return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
 
 
+SHARED_EMAIL = re.compile(r"(noreply|no-reply|@example\.(com|org|net)$|^(admin|root)@)", re.I)
+EMAIL_FIX = 'git config user.email "you@yourcompany.com"   # your own address, unique per person'
+
+
+def email_problem(email: str) -> tuple[str, str, str] | None:
+    """(kind, detail, fix) when `git config user.email` is missing or looks shared; None if fine."""
+    email = (email or "").strip()
+    if not email:
+        return ("missing", "git user.email is not set (ledger identity is your email)", EMAIL_FIX)
+    if SHARED_EMAIL.search(email):
+        return ("shared", f"'{email}' looks like a shared or placeholder address; members would be indistinguishable",
+                EMAIL_FIX)
+    return None
+
+
 def run_doctor(be: GitBackend) -> list[dict]:
     out: list[Check] = []
     add = lambda *a, **k: out.append(Check(*a, **k))  # noqa: E731
@@ -45,6 +60,12 @@ def run_doctor(be: GitBackend) -> list[dict]:
     else:
         add("git identity", "fail", "user.name/user.email not set (commits would fail)",
             'git config user.email you@example.com && git config user.name "You"')
+
+    prob = email_problem(email)
+    if prob:
+        add("email", "fail" if prob[0] == "missing" else "warn", prob[1], prob[2])
+    else:
+        add("email", "ok", email)
 
     url = be.remote_url()
     if not url:
@@ -93,6 +114,10 @@ def run_doctor(be: GitBackend) -> list[dict]:
     mine = [m for m in members if m.get("email", "").lower() == email.lower()]
     add("membership", "ok" if mine else "fail",
         f"you are '{mine[0]['handle']}'" if mine else f"'{email}' not in members/", None if mine else "agent-ledger join <code>")
+    dup = [m["handle"] for m in members if email and m.get("email", "").lower() == email.lower()]
+    if len(dup) > 1:
+        add("email", "fail", f"your email '{email}' is used by {len(dup)} members ({', '.join(sorted(dup))}); "
+            "identity is ambiguous", EMAIL_FIX + "; then re-join with the new address")
     if not any(m.get("role") == "lead" for m in members):
         add("lead", "warn", "no member has role 'lead'")
 

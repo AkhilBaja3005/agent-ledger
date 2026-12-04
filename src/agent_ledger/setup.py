@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import subprocess
 from pathlib import Path
 from typing import Callable
 
@@ -10,7 +11,7 @@ from . import connect as connectmod
 from . import hooks, ops
 from . import membership as ms
 from .backend import GitBackend
-from .doctor import run_doctor
+from .doctor import email_problem, run_doctor
 from .errors import AlreadyInitialized, LedgerError
 from .session import configured_branch, toplevel, user_email
 
@@ -84,6 +85,14 @@ def run_setup(repo, code: str | None, *, handle=None, tool: str = "unknown",
         return True
 
     branch = configured_branch(top)
+    prob = email_problem(subprocess.run(["git", "config", "user.email"], cwd=top, capture_output=True,
+                                        text=True).stdout)
+    if prob:
+        say(f"-> email: {prob[1]}\n   fix: {prob[2]}")
+        actions.append({"name": "email", "status": "failed" if prob[0] == "missing" else "warn",
+                        "detail": f"{prob[1]}. Fix: {prob[2]}"})
+        if prob[0] == "missing":
+            return {"ok": False, "repo": str(top), "actions": actions, "checks": [], "next": [prob[2]]}
     email = user_email(top)
     be = GitBackend(top, branch=branch)
 
@@ -166,7 +175,7 @@ def run_setup(repo, code: str | None, *, handle=None, tool: str = "unknown",
 
 
 def render(r: dict) -> str:
-    icon = {"done": "ok  ", "skipped": "skip", "declined": "no  ", "failed": "FAIL"}
+    icon = {"done": "ok  ", "skipped": "skip", "declined": "no  ", "failed": "FAIL", "warn": "warn"}
     lines = [f"[{icon[a['status']]}] {a['name']}: {a['detail']}" for a in r["actions"]]
     lines += [f"       doctor {c['status']:<4} {c['name']}: {c['detail']}" for c in r["checks"] if c["status"] != "ok"]
     lines += ["", "Left for you:"] + [f"  - {t}" for t in r["next"]] if r["next"] else []
