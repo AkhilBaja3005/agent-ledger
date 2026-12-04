@@ -42,6 +42,35 @@ def email_problem(email: str) -> tuple[str, str, str] | None:
     return None
 
 
+def _signing_checks(be, members, me, add) -> None:
+    """State of signing for this checkout: config, key, registration, and history verification."""
+    from .session import signing_pubkey
+    key = signing_pubkey(be.repo)
+    if not key:
+        add("signing", "warn", "agent-ledger.sign is on but no usable public key is configured (user.signingkey)",
+            "agent-ledger setup --sign")
+    elif not (me or {}).get("ssh_pubkey"):
+        add("signing", "warn", "signing on, but your public key is not registered on your member record",
+            "agent-ledger key set")
+    elif " ".join(me["ssh_pubkey"].split()[:2]) != key:
+        add("signing", "warn", "your registered public key differs from git user.signingkey", "agent-ledger key set")
+    else:
+        add("signing", "ok", f"on; key {key.split()[0]} registered")
+    nokey = sorted(m["handle"] for m in members if not m.get("ssh_pubkey"))
+    add("signing keys", "warn" if nokey else "ok",
+        f"member(s) without ssh_pubkey: {', '.join(nokey)}" if nokey else "every member has an ssh_pubkey",
+        "each member: agent-ledger setup --sign" if nokey else None)
+    if key:
+        try:
+            from .signing import verify_ledger
+            v = verify_ledger(str(be.wt))
+            add("signature history", "ok" if v["ok"] else "warn",
+                f"{v['checked']} new commit(s) verified" if v["ok"] else f"{len(v['bad'])} commit(s) fail verification",
+                None if v["ok"] else "agent-ledger verify")
+        except Exception as e:  # noqa: BLE001
+            add("signature history", "warn", f"could not verify: {str(e)[:120]}")
+
+
 def run_doctor(be: GitBackend) -> list[dict]:
     out: list[Check] = []
     add = lambda *a, **k: out.append(Check(*a, **k))  # noqa: E731
@@ -131,11 +160,11 @@ def run_doctor(be: GitBackend) -> list[dict]:
             add("clock", "ok", "no skew detected vs last commit (remote Date header not checked)")
 
     sign_local = _git(be.repo, "config", "agent-ledger.sign").stdout.strip().lower() in ("true", "1", "yes")
-    if sign_local or (ledger.get("settings") or {}).get("require_signatures"):
-        nokey = sorted(m["handle"] for m in members if not m.get("ssh_pubkey"))
-        add("signing keys", "warn" if nokey else "ok",
-            f"member(s) without ssh_pubkey: {', '.join(nokey)}" if nokey else "every member has an ssh_pubkey",
-            "each member: git config user.signingkey <path to .pub>; agent-ledger key set" if nokey else None)
+    required = bool((ledger.get("settings") or {}).get("require_signatures"))
+    if sign_local or required:
+        _signing_checks(be, members, mine[0] if mine else None, add)
+    else:
+        add("signing", "ok", "off (opt-in): ledger commits are not signed", "agent-ledger setup --sign")
 
     now = be.now()
     stale = [r["id"] for r in be.list("invites") if r["status"] == "pending" and parse_iso(r["expires"]) <= now]

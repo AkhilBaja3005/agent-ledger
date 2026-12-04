@@ -291,6 +291,8 @@ def setup_cmd(
     yes: bool = typer.Option(False, "--yes", help="Do not ask before each action."),
     tool: str = typer.Option("unknown", help="Your agent tool label for the member record."),
     handle: Optional[str] = typer.Option(None, help="Your handle (default: from git email)."),
+    sign: bool = typer.Option(False, "--sign", help="Also turn on signed ledger commits: use or create an SSH "
+                              "signing key (asks first, never overwrites) and register its public key."),
     repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
 ):
     """One command: init/join, doctor, connect detected agent tools, hooks, protocol snippets. Idempotent."""
@@ -301,7 +303,7 @@ def setup_cmd(
             raise LedgerError("Pass --yes with --json.", "bad_args")
         say = (lambda m: None) if json else (lambda m: typer.echo(m, err=True))
         ask = (lambda m: True) if yes else (lambda m: typer.confirm(m, default=True, err=True))
-        r = setupmod.run_setup(repo, code, handle=handle, tool=tool, say=say, ask=ask)
+        r = setupmod.run_setup(repo, code, handle=handle, tool=tool, say=say, ask=ask, sign=sign)
         if not r["ok"]:
             if json:
                 typer.echo(_json.dumps(r, indent=2))
