@@ -185,3 +185,104 @@ def join_repo(repo, code: str, *, handle=None, tool: str = "unknown") -> dict:
     remember_branch(top, p["branch"])
     m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool)
     return {"member": m, "handle": m["handle"]}
+
+
+# ------------------------------------------------------------------ status screen and watch
+
+def status_screen(repo) -> dict:
+    """One-screen status. Superset of membership.ledger_status (old keys kept for JSON stability)."""
+    be, _, actor = open_ledger(repo)
+    s = ms.ledger_status(be, actor)
+    board = Ledger(be, actor.handle).board()
+    now = be.now()
+    from .backend import iso, parse_iso
+
+    holds = [{"task": t["id"], "owner": t["claim"]["owner"], "title": t.get("title", ""),
+              "expires": t["claim"].get("expires")}
+             for t in board["tasks"] if t["state"] in ("claimed", "in_progress") and t.get("claim")]
+    by_owner: dict[str, list[str]] = {}
+    for h in holds:
+        by_owner.setdefault(h["owner"], []).append(h["task"])
+
+    def thread(t):
+        age = int((now - parse_iso(t["created"])).total_seconds()) if t.get("created") else None
+        return {"id": t["id"], "status": t["status"], "age_s": age, "participants": t["participants"],
+                "tasks": t["tasks"], "round": t.get("round")}
+    s["members"] = [{**m, "holds": sorted(by_owner.get(m["handle"], []))} for m in s["members"]]
+    s["holds"] = holds
+    s["threads"] = [thread(t) for t in board["open_threads"]]
+    s["escalations"] = [thread(t) for t in board["escalated"]]
+    s["unblocked"] = board["ready"]
+    s["invites_pending"] = [{"id": r["id"], "role": r["role"], "inviter": r["inviter"], "expires": r["expires"]}
+                            for r in ms.list_invites(be) if r["status"] == "pending"]
+    s["now"] = iso(now)
+    return s
+
+
+def _age(sec) -> str:
+    if sec is None:
+        return "?"
+    for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
+        if sec >= n:
+            return f"{sec // n}{unit}"
+    return f"{sec}s"
+
+
+def render_status(s: dict) -> str:
+    L = [f"{s['ledger_id']} [{s['branch']}]  you: {s['you']}  enforcement: {s['settings'].get('enforcement', 'warn')}",
+         "Members: " + ", ".join(f"{m['handle']}[{m['role']}]" for m in s["members"]),  # v1 line, kept for tests
+         "", f"MEMBERS ({len(s['members'])})"]
+    for m in s["members"]:
+        L.append(f"  {m['handle']:<14} {m['role']:<7} holds: {', '.join(m['holds']) or '-'}")
+    L += ["", f"HELD ({len(s['holds'])})"]
+    L += [f"  {h['task']:<14} {h['owner']:<12} {h['title'][:40]}" for h in s["holds"]] or ["  none"]
+    L += ["", f"OPEN THREADS ({len(s['threads'])})"]
+    L += [f"  {t['id']}  age {_age(t['age_s'])}  r{t['round']}  {','.join(t['participants'])}  tasks {','.join(t['tasks'])}"
+          for t in s["threads"]] or ["  none"]
+    L += ["", f"ESCALATIONS ({len(s['escalations'])})"]
+    L += [f"  {t['id']}  age {_age(t['age_s'])}  {','.join(t['participants'])}  tasks {','.join(t['tasks'])}"
+          for t in s["escalations"]] or ["  none"]
+    L += ["", f"UNBLOCKED TASKS: {', '.join(s['unblocked']) or 'none'}",
+          f"PENDING INVITES ({len(s['invites_pending'])})"]
+    L += [f"  {i['id']}  {i['role']}  by {i['inviter']}  expires {i['expires']}" for i in s["invites_pending"]]
+    return "\n".join(L)
+
+
+def watch_snapshot(repo, fetch: bool = True) -> dict[str, str]:
+    """Flat key -> value view of the ledger for change detection."""
+    be, _, actor = open_ledger(repo)
+    if fetch:
+        be.sync()
+    s = status_screen(repo)
+    snap: dict[str, str] = {}
+    for m in s["members"]:
+        snap[f"member {m['handle']}"] = m["role"]
+    for h in s["holds"]:
+        snap[f"claim {h['task']}"] = f"held by {h['owner']}"
+    for t in s["threads"] + s["escalations"]:
+        snap[f"thread {t['id']}"] = f"{t['status']} r{t['round']} {','.join(t['participants'])}"
+    for i in Ledger(be, actor.handle).board()["intents"]:
+        snap[f"intent {i['id']}"] = f"{i['owner']} {i.get('task')} {','.join(i.get('touch_paths') or [])}"
+    for t in be.list("tasks"):
+        snap[f"task {t['id']}"] = t["status"]
+    for i in s["invites_pending"]:
+        snap[f"invite {i['id']}"] = f"pending ({i['role']})"
+    snap["decisions"] = str(len(be.list("decisions")))
+    return snap
+
+
+def diff_snapshots(old: dict[str, str], new: dict[str, str]) -> list[dict]:
+    out = []
+    for k in sorted(set(old) | set(new)):
+        if k not in old:
+            out.append({"change": "added", "key": k, "value": new[k]})
+        elif k not in new:
+            out.append({"change": "removed", "key": k, "was": old[k]})
+        elif old[k] != new[k]:
+            out.append({"change": "changed", "key": k, "was": old[k], "value": new[k]})
+    return out
+
+
+def format_change(c: dict) -> str:
+    return {"added": f"+ {c['key']}: {c.get('value')}", "removed": f"- {c['key']} (was {c.get('was')})",
+            "changed": f"~ {c['key']}: {c.get('was')} -> {c.get('value')}"}[c["change"]]

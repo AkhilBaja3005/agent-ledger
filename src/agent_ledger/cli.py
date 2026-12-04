@@ -181,20 +181,43 @@ def leave(yes: bool = typer.Option(False, "--yes", help="Skip confirmation."),
 
 @app.command()
 def status(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
-    """Ledger overview: members, tasks, threads, invites."""
+    """One screen: members, who holds what, open threads, escalations, unblocked tasks, pending invites."""
     def go():
-        be, _, actor = _open(repo)
-        s = ms.ledger_status(be, actor)
-        t = s["tasks"]
-        text = [f"Ledger {s['ledger_id']} ({s['branch']}) — you: {s['you']}",
-                "Members: " + ", ".join(f"{m['handle']}[{m['role']}]" for m in s["members"]),
-                f"Tasks: {t['total']} " + " ".join(f"{k}={v}" for k, v in sorted(t["by_status"].items()))
-                + f" blocked={t['blocked']}",
-                f"Your claims: {', '.join(s['my_claims']) or 'none'}",
-                f"Intents: {s['active_intents']}  Threads open/escalated: {s['open_threads']}/{s['escalated_threads']}"
-                f"  Pending invites: {s['pending_invites']}"]
-        return {"status": s}, "\n".join(text)
+        s = ops.status_screen(repo)
+        return {"status": s}, ops.render_status(s)
     _run(json, go)
+
+
+@app.command()
+def watch(
+    interval: int = typer.Option(15, "--interval", min=1, help="Seconds between polls."),
+    count: Optional[int] = typer.Option(None, "--count", help="Stop after N polls (default: run until Ctrl-C)."),
+    repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
+):
+    """Poll the ledger and print only what changed (leave it running in a terminal)."""
+    import time
+    prev = None
+    n = 0
+    try:
+        while count is None or n < count:
+            try:
+                snap = ops.watch_snapshot(repo)
+            except (LedgerError, LedgerBusyError, BackendError) as e:  # keep watching through hiccups
+                typer.echo(_json.dumps({"ok": False, "error": str(e)}) if json else f"! {e}")
+                snap = None
+            if snap is not None:
+                if prev is None:
+                    line = f"watching {len(snap)} items every {interval}s (Ctrl-C to stop)"
+                    typer.echo(_json.dumps({"event": "start", "items": len(snap)}) if json else line)
+                else:
+                    for c in ops.diff_snapshots(prev, snap):
+                        typer.echo(_json.dumps(c) if json else ops.format_change(c))
+                prev = snap
+            n += 1
+            if count is None or n < count:
+                time.sleep(interval)
+    except KeyboardInterrupt:
+        pass
 
 
 @app.command()
