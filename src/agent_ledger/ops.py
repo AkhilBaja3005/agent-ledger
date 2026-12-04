@@ -111,6 +111,11 @@ def sync(repo):
     L = ledger(repo)
     L.b.sync()
     res = L.sweep()
+    try:
+        from . import hooks
+        hooks.write_cache(toplevel(repo), hooks.build_cache(L.b, L.me, synced=True))
+    except Exception:  # noqa: BLE001  cache is best effort
+        pass
     return {"sweep": res, "board": {k: v for k, v in L.board().items() if k in ("ready", "decisions")}}
 
 

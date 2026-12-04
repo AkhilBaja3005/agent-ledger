@@ -289,7 +289,7 @@ def setup_cmd(
     _run(json, go)
 
 
-hook_app = typer.Typer(help="Warn-only hooks (never block).")
+hook_app = typer.Typer(help="Conflict hooks: warn by default, block if enforcement=block.")
 app.add_typer(hook_app, name="hook")
 
 
@@ -304,9 +304,17 @@ def hook_claude():
 @hook_app.command("pre-commit")
 def hook_precommit():
     """git pre-commit entry: warns about staged files overlapping others' intents."""
-    w = hooks.git_precommit()
-    if w:
-        typer.echo(w, err=True)
+    r = hooks.git_precommit()
+    if r:
+        typer.echo(r[0] + ("\nBlocked (agent-ledger.enforcement=block)." if r[1] else ""), err=True)
+        if r[1]:
+            raise typer.Exit(hooks.BLOCK_EXIT)
+
+
+@hook_app.command("refresh", hidden=True)
+def hook_refresh(repo: Optional[Path] = RepoOpt):
+    """Refresh the local conflict cache from the ledger (also done by `sync`)."""
+    hooks.refresh_main(str(repo) if repo else None)
 
 
 @hook_app.command("install")

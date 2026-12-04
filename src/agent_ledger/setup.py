@@ -132,6 +132,7 @@ def run_setup(repo, code: str | None, *, handle=None, tool: str = "unknown",
         def hk() -> str:
             hooks.install_claude(top)
             hooks.install_git(top)
+            hooks.refresh_cache(top)  # prime the conflict cache so the first edit is already checked
             return "installed (.claude/settings.json, git pre-commit)"
         ok = step("hooks", "agent-ledger hook install (warn-only PreToolUse + git pre-commit)", hk)
 

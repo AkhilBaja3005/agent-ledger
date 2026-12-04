@@ -1,6 +1,7 @@
-"""Warn-only enforcement: conflict check core + installers for Claude Code and git pre-commit hooks.
+"""Real-time conflict checks (cache-only fast path) + installers for Claude Code and git pre-commit hooks.
 
-Hooks NEVER block: every path swallows errors and exits 0 (DESIGN: enforcement=warn).
+Default is warn. `git config agent-ledger.enforcement block` (or the ledger setting) makes a definite
+conflict block; errors, timeouts and dead networks never block or fail a command.
 """
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ import signal
 import stat
 import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .backend import LedgerBackend, parse_iso
@@ -19,6 +22,7 @@ from .membership import Actor
 CLAUDE_CMD = "agent-ledger hook claude-pretool"
 GIT_BEGIN, GIT_END = "# agent-ledger-begin", "# agent-ledger-end"
 HOOK_TIMEOUT_S = 6
+BLOCK_EXIT = 3
 
 
 def glob_to_regex(pat: str) -> re.Pattern:
@@ -42,26 +46,140 @@ def path_matches(pattern: str, path: str) -> bool:
 
 
 def find_conflicts(be: LedgerBackend, actor: Actor, paths: list[str]) -> list[dict]:
+    """Slow path (reads the ledger directly). Kept for tests and `conflicts`-style checks."""
+    return match_cache(build_cache(be, actor.handle, synced=True), paths)
+
+
+# ------------------------------------------------------------ cache (refreshed by sync / background refresh)
+
+CACHE_NAME = "agent-ledger-cache.json"
+LOCK_NAME = "agent-ledger-refresh.lock"
+CACHE_TTL_S = 30
+LOCK_TTL_S = 10
+
+
+def build_cache(be: LedgerBackend, me: str, synced: bool) -> dict:
     now = be.now()
-    out = []
+    intents = []
     for i in be.list("intents"):
-        if i.get("owner") == actor.handle or i.get("status", "active") != "active":
+        if i.get("status", "active") != "active" or (i.get("expires") and parse_iso(i["expires"]) <= now):
             continue
-        if i.get("expires") and parse_iso(i["expires"]) <= now:
+        intents.append({k: i.get(k) for k in ("id", "owner", "task", "touch_paths", "avoid_paths", "expires")})
+    threads = [{"id": t["id"], "participants": t.get("participants", []), "tasks": t.get("tasks", []),
+                "status": t.get("status")} for t in be.list("threads") if t.get("status") in ("open", "escalated")]
+    ledger = be.read("ledger", "ledger") or {}
+    return {"version": 1, "fetched_at": time.time(), "synced": synced, "me": me,
+            "enforcement": (ledger.get("settings") or {}).get("enforcement", "warn"),
+            "intents": intents, "threads": threads}
+
+
+def match_cache(cache: dict, paths: list[str]) -> list[dict]:
+    me = cache.get("me")
+    out = []
+    for i in cache.get("intents", []):
+        if i.get("owner") == me:
             continue
-        for pat in list(i.get("touch_paths", [])) + list(i.get("avoid_paths", [])):
+        if i.get("expires"):
+            try:
+                if parse_iso(i["expires"]) <= datetime.now(timezone.utc):
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+        thread = next((t["id"] for t in cache.get("threads", [])
+                       if i["owner"] in t.get("participants", []) and me in t.get("participants", [])), None)
+        for pat in list(i.get("touch_paths") or []) + list(i.get("avoid_paths") or []):
             for p in paths:
                 if path_matches(pat, p):
                     out.append({"path": p, "owner": i["owner"], "intent": i["id"], "pattern": pat,
-                                "task": i.get("task")})
+                                "task": i.get("task"), "thread": thread})
     return out
+
+
+def cache_path(top: Path, name: str = CACHE_NAME) -> Path:
+    r = subprocess.run(["git", "rev-parse", "--git-path", name], cwd=top, capture_output=True, text=True)
+    p = Path(r.stdout.strip())
+    return p if p.is_absolute() else top / p
+
+
+def write_cache(top: Path, cache: dict) -> None:
+    p = cache_path(top)
+    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(cache))
+    os.replace(tmp, p)
+
+
+def read_cache(top: Path) -> dict | None:
+    try:
+        return json.loads(cache_path(top).read_text())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def refresh_cache(top: Path) -> dict:
+    """Fetch the ledger (best effort) and rewrite the cache. A dead network still refreshes from local state."""
+    from .session import open_ledger
+    be, _, actor = open_ledger(top)
+    try:
+        be.sync()
+        synced = True
+    except Exception:  # noqa: BLE001
+        synced = False
+    c = build_cache(be, actor.handle, synced)
+    write_cache(top, c)
+    return c
+
+
+def refresh_main(repo: str | None = None) -> None:
+    """Entry for the detached background refresh. Never raises."""
+    try:
+        from .session import toplevel
+        refresh_cache(toplevel(Path(repo) if repo else None))
+    except BaseException:  # noqa: BLE001
+        pass
+
+
+def spawn_refresh(top: Path) -> None:
+    """Start a detached refresh unless one started in the last LOCK_TTL_S seconds."""
+    try:
+        lock = cache_path(top, LOCK_NAME)
+        if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_TTL_S:
+            return
+        lock.write_text(str(os.getpid()))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_SSH", "GIT_SSH_COMMAND")}
+        subprocess.Popen([sys.executable, "-c", "from agent_ledger.hooks import refresh_main; refresh_main()"],
+                         cwd=top, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def enforcement_mode(top: Path, cache: dict | None) -> str:
+    """git config agent-ledger.enforcement wins, then the ledger setting, default warn. Only 'block' blocks."""
+    r = subprocess.run(["git", "config", "agent-ledger.enforcement"], cwd=top, capture_output=True, text=True)
+    mode = r.stdout.strip() or (cache or {}).get("enforcement") or "warn"
+    return "block" if mode == "block" else "warn"
+
+
+def fast_check(top: Path, paths: list[str]) -> dict | None:
+    """Cache-only check: no network, no ledger read. Returns {conflicts, message, block} or None."""
+    cache = read_cache(top)
+    if cache is None or time.time() - cache.get("fetched_at", 0) > CACHE_TTL_S:
+        spawn_refresh(top)
+    if cache is None:
+        return None
+    conflicts = match_cache(cache, paths)
+    if not conflicts:
+        return None
+    return {"conflicts": conflicts, "message": format_warning(conflicts),
+            "block": enforcement_mode(top, cache) == "block"}
 
 
 def format_warning(conflicts: list[dict]) -> str:
     lines = [f"agent-ledger: {c['path']} is covered by {c['owner']}'s active intent {c['intent']}"
-             f" (pattern {c['pattern']}" + (f", task {c['task']}" if c.get("task") else "") + ")."
+             f" (pattern {c['pattern']}" + (f", task {c['task']}" if c.get("task") else "")
+             + (f", thread {c['thread']}" if c.get("thread") else "") + ")."
              for c in conflicts]
-    return "\n".join(lines) + "\nWarning only. Coordinate via the ledger (propose/negotiate) before editing."
+    return "\n".join(lines) + "\nCoordinate via the ledger (propose/negotiate) before editing."
 
 
 def _rel(top: Path, p: str) -> str:
@@ -88,7 +206,7 @@ def _with_timeout(fn):
 
 def claude_pretool(stdin_text: str) -> dict | None:
     """Claude Code PreToolUse (Edit|Write|MultiEdit). Returns JSON to print, or None. Never raises."""
-    from .session import open_ledger, toplevel
+    from .session import toplevel
     try:
         ev = json.loads(stdin_text or "{}")
         fp = (ev.get("tool_input") or {}).get("file_path")
@@ -97,40 +215,36 @@ def claude_pretool(stdin_text: str) -> dict | None:
 
         def work():
             top = toplevel(Path(ev.get("cwd") or os.getcwd()))
-            be, _, actor = open_ledger(top)
-            return find_conflicts(be, actor, [_rel(top, fp)])
-        conflicts = _with_timeout(work)
-        if not conflicts:
+            return fast_check(top, [_rel(top, fp)])
+        r = _with_timeout(work)
+        if not r:
             return None
-        msg = format_warning(conflicts)
-        return {"systemMessage": msg,
-                "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": msg}}
-    except BaseException:  # noqa: BLE001  warn-only: never disturb the tool call
+        if r["block"]:
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                           "permissionDecisionReason": r["message"]}}
+        return {"systemMessage": r["message"],
+                "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": r["message"]}}
+    except BaseException:  # noqa: BLE001  never disturb the tool call because of an error
         return None
 
 
-def git_precommit(repo: Path | None = None) -> str | None:
-    """Return warning text for staged files overlapping others' intents; never raises."""
-    from .session import open_ledger, toplevel
+def git_precommit(repo: Path | None = None) -> tuple[str, bool] | None:
+    """(warning text, block?) for staged files overlapping others' intents; None if clear. Never raises."""
+    from .session import configured_branch, git as _g, toplevel
     try:
         top = toplevel(repo)
-        from .session import configured_branch, git as _g
-        # the ledger's own commits (in the ledger worktree) must never trigger, or sync resets the index mid-commit
+        # the ledger's own commits (in the ledger worktree) must never trigger
         if _g(top, "rev-parse", "--abbrev-ref", "HEAD") == configured_branch(top):
             return None
         staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=top, capture_output=True,
                                 text=True).stdout.split()
         if not staged:
             return None
-        # git exports GIT_DIR/GIT_INDEX_FILE to hooks; they would redirect our ledger-worktree git calls
+        # git exports GIT_DIR/GIT_INDEX_FILE to hooks; they would redirect our own git calls
         for k in [k for k in os.environ if k.startswith("GIT_") and k not in ("GIT_SSH", "GIT_SSH_COMMAND")]:
             del os.environ[k]
-
-        def work():
-            be, _, actor = open_ledger(top)
-            return find_conflicts(be, actor, staged)
-        c = _with_timeout(work)
-        return format_warning(c) if c else None
+        r = _with_timeout(lambda: fast_check(top, staged))
+        return (r["message"], r["block"]) if r else None
     except BaseException:  # noqa: BLE001
         return None
 
@@ -144,7 +258,7 @@ def install_claude(repo: Path) -> Path:
     arr = cfg.setdefault("hooks", {}).setdefault("PreToolUse", [])
     if not any(h.get("command") == CLAUDE_CMD for e in arr for h in e.get("hooks", [])):
         arr.append({"matcher": "Edit|Write|MultiEdit",
-                    "hooks": [{"type": "command", "command": CLAUDE_CMD}]})
+                    "hooks": [{"type": "command", "command": CLAUDE_CMD, "timeout": HOOK_TIMEOUT_S}]})
     p.parent.mkdir(exist_ok=True)
     p.write_text(json.dumps(cfg, indent=2) + "\n")
     return p
@@ -182,9 +296,14 @@ def _git_hook_path(repo: Path) -> Path:
 
 def install_git(repo: Path) -> Path:
     p = _git_hook_path(repo)
-    block = f"{GIT_BEGIN}\nif command -v agent-ledger >/dev/null 2>&1; then agent-ledger hook pre-commit || true; fi\n{GIT_END}\n"
+    block = (f"{GIT_BEGIN}\nif command -v agent-ledger >/dev/null 2>&1; then\n"
+             f"  agent-ledger hook pre-commit; rc=$?\n"
+             f"  # exit 3 = deliberate block (enforcement=block); any other failure never blocks a commit\n"
+             f"  if [ \"$rc\" -eq {BLOCK_EXIT} ]; then exit 1; fi\nfi\n{GIT_END}\n")
     text = p.read_text() if p.exists() else "#!/bin/sh\n"
-    if GIT_BEGIN not in text:
+    if GIT_BEGIN in text:  # replace an older block so upgrades take effect
+        text = re.sub(rf"{re.escape(GIT_BEGIN)}.*?{re.escape(GIT_END)}\n?", lambda _m: block, text, flags=re.S)
+    else:
         text = text.rstrip("\n") + "\n" + block
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text)
