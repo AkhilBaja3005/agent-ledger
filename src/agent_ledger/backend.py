@@ -239,7 +239,8 @@ class CloneBackend:
         self.clock, self.max_tries = clock, max_tries
         self.base_delay, self.max_delay, self.deadline_s = base_delay, max_delay, deadline_s
         if sign is None:
-            sign = _git(path, "config", "agent-ledger.sign", check=False).stdout.strip() == "true"
+            cwd = path if os.path.isdir(path) else None  # worktree may not exist yet (init)
+            sign = _git(cwd, "config", "agent-ledger.sign", check=False).stdout.strip() == "true"
         self.sign, self.sign_key = sign, sign_key
         self._rng = random.Random(seed)
         self.stats = {"transactions": 0, "commits": 0, "pushes": 0, "rejected": 0}
@@ -341,6 +342,8 @@ class GitBackend(CloneBackend):
     def __init__(self, repo, branch: str = "agent-ledger", remote: str = "origin", **kw):
         from pathlib import Path
         self.repo = Path(repo)
+        if kw.get("sign") is None:
+            kw["sign"] = _git(str(self.repo), "config", "agent-ledger.sign", check=False).stdout.strip() == "true"
         common = _git(str(self.repo), "rev-parse", "--git-common-dir").stdout.strip()
         self.git_dir = (self.repo / common).resolve()
         self.wt = self.git_dir / "agent-ledger-wt"
