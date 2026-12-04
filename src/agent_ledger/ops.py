@@ -332,3 +332,16 @@ def key_set(repo) -> dict:
                           "no_key")
     m = ledger(repo).set_pubkey(k)
     return {"handle": m["handle"], "ssh_pubkey_set": True}
+
+
+def migrate(repo, check_only: bool = False):
+    """Upgrade the ledger format (lead only). `check_only` just reports the versions."""
+    from . import migrate as mg
+    from .core import Ledger
+    be, _, actor = open_ledger(repo, allow_outdated=True)
+    rec = be.read("ledger", "ledger")
+    st = mg.status(rec)
+    if check_only or st["state"] == "current":
+        return {"migration": {**st, "changed": False}}
+    r = Ledger(be, actor.handle).migrate()
+    return {"migration": {**mg.status(be.read("ledger", "ledger")), **r}}

@@ -589,3 +589,15 @@ def event(action: str = typer.Argument("emit"), kind: str = typer.Option(..., "-
           repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Append a custom event to the log (used by load tests)."""
     _run(json, lambda: (lambda r: (r, "ok"))(ops.event_emit(repo, kind, subject, data)))
+
+
+@app.command("migrate")
+def migrate(check: bool = typer.Option(False, "--check", help="Only report the ledger and tool format versions."),
+            repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Upgrade the ledger format to what this agent-ledger expects (lead only; atomic)."""
+    def go():
+        r = ops.migrate(repo, check)
+        m = r["migration"]
+        return r, (f"ledger v{m['ledger_version']}, tool v{m['tool_version']}: {m['state']}"
+                   + (f"; migrated {m['from']} -> {m['to']}" if m.get("changed") else ""))
+    _run(json, go)

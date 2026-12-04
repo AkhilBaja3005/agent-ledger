@@ -11,6 +11,7 @@ import uuid
 from datetime import timedelta
 
 from . import compact as _compact
+from . import migrate as _migrate
 from .backend import LedgerBackend, Tx, iso, parse
 from .overlap import files_vs_intents, paths_overlap  # noqa: F401
 from .errors import (AuthorityError, ClaimLost, InvalidStateError, NotFoundError,
@@ -49,7 +50,8 @@ class Ledger:
             out["lead"] = next((m["handle"] for m in tx.list("members") if m.get("role") == "lead"), None)
         return out
 
-    def _member(self, tx: Tx) -> dict:
+    def _member(self, tx: Tx, *, allow_outdated: bool = False) -> dict:
+        _migrate.check(tx.get("ledger", "ledger"), allow_outdated=allow_outdated)
         m = tx.get("members", self.me)
         if not m:
             raise AuthorityError(f"{self.me} is not a member of this ledger")
@@ -581,6 +583,15 @@ class Ledger:
         """All events, including those moved to archive/ by compact()."""
         tx = self.b.read_tx()
         return sorted(tx.list("events") + _compact.read_archive(tx, "events"), key=lambda e: (e["ts"], e["id"]))
+
+    def migrate(self, registry=None, target: int | None = None) -> dict:
+        """Upgrade the ledger format (lead only). Atomic; a second migrator finds nothing to do."""
+        def fn(tx):
+            self._member(tx, allow_outdated=True)
+            if self.settings(tx).get("lead") not in (None, self.me):
+                raise AuthorityError("only the lead may migrate the ledger")
+            return _migrate.migrate_tx(tx, self.me, registry, target)
+        return self.b.transact("migrate", fn)
 
     def compact(self, older_than_days: int = 30) -> dict:
         """Archive old events, resolved threads and dead intents. Idempotent and safe to race."""

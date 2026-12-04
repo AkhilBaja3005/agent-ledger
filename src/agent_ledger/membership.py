@@ -31,16 +31,18 @@ def valid_handle(h: str) -> bool:
     return bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", h))
 
 
-def get_ledger(be: LedgerBackend) -> dict:
+def get_ledger(be: LedgerBackend, allow_outdated: bool = False) -> dict:
     rec = be.read("ledger", "ledger")
     if not rec:
         raise NotInitialized("No ledger on this repo. Run `agent-ledger init` (or `join`).")
+    from . import migrate  # refuses a ledger newer than this tool (and older, unless allowed)
+    migrate.check(rec, allow_outdated=allow_outdated)
     return rec
 
 
-def resolve_actor(be: LedgerBackend, email: str) -> Actor:
+def resolve_actor(be: LedgerBackend, email: str, allow_outdated: bool = False) -> Actor:
     """DESIGN 5: handle = members/*.json entry whose email matches git user.email."""
-    get_ledger(be)
+    get_ledger(be, allow_outdated)
     for m in be.list("members"):
         if m.get("email", "").lower() == email.lower():
             return Actor(m["handle"])

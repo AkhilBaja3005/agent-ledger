@@ -39,7 +39,7 @@ def remember_branch(repo: Path, branch: str) -> None:
     subprocess.run(["git", "config", "agent-ledger.branch", branch], cwd=repo, check=True)
 
 
-def open_ledger(repo_opt: Path | None):
+def open_ledger(repo_opt: Path | None, allow_outdated: bool = False):
     """(backend, email, actor) for an initialised repo; attaches the worktree if needed."""
     repo = toplevel(repo_opt)
     be = GitBackend(repo, branch=configured_branch(repo))
@@ -49,7 +49,7 @@ def open_ledger(repo_opt: Path | None):
         else:
             raise NotInitialized("No ledger on this repo. Run `agent-ledger init` or `agent-ledger join <code>`.")
     email = user_email(repo)
-    return be, email, ms.resolve_actor(be, email)
+    return be, email, ms.resolve_actor(be, email, allow_outdated)
 
 
 def signing_pubkey(repo: Path) -> str | None:

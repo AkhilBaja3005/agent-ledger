@@ -78,7 +78,16 @@ def run_doctor(be: GitBackend) -> list[dict]:
     if not ledger:
         add("ledger.json", "fail", "branch exists but has no ledger.json")
         return [asdict(c) for c in out]
-    add("ledger.json", "ok", f"{ledger['id']} v{ledger['version']}")
+    from . import migrate as mg
+    st = mg.status(ledger)
+    if st["state"] == "too_new":
+        add("ledger.json", "fail", f"{ledger['id']} is format v{st['ledger_version']}, newer than this tool (v{st['tool_version']})",
+            "uv tool upgrade agent-ledger-git")
+    elif st["state"] == "outdated":
+        add("ledger.json", "warn", f"{ledger['id']} is format v{st['ledger_version']}, tool expects v{st['tool_version']}",
+            "ask the lead to run: agent-ledger migrate")
+    else:
+        add("ledger.json", "ok", f"{ledger['id']} v{ledger['version']}")
 
     members = be.list("members")
     mine = [m for m in members if m.get("email", "").lower() == email.lower()]

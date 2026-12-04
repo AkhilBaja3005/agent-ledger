@@ -90,3 +90,13 @@ class InvalidStateError(LedgerError):
 class CorruptRecordError(LedgerError):
     """A ledger file is not valid JSON. Single reads fail loudly; list reads skip it with a warning."""
     code = "corrupt_record"
+
+
+class LedgerTooNew(LedgerError):
+    """The ledger was written by a newer agent-ledger than this one. Never guess: refuse."""
+    code = "ledger_too_new"
+
+
+class LedgerOutdated(LedgerError):
+    """The ledger format is older than this agent-ledger expects; the lead must run `migrate`."""
+    code = "ledger_outdated"

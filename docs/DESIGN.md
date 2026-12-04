@@ -165,3 +165,12 @@ Batching and a lock hint were not built: with pushes serialising at about 150 ms
 
 ## L5 presence tier: decision = cut (reasoned, not measured)
 A presence tier needs a heartbeat. Agents run as short CLI calls or per-turn MCP calls, not as a long-lived process, so nothing exists to heartbeat reliably; a second "who is online" source would also disagree with claim state. Liveness already exists: a claim renewed by `claim` and an intent each carry an expiry, and `sweep` escalates a thread when a participant has neither. The cost of a heartbeat would have been small (6 members at one push a minute is about 1.5% of the measured 6.5 pushes/s capacity), so the reason to cut is design fit, not load. Revisit only if dogfooding shows people want to see who is online between claims.
+
+## Ledger format versioning and migration
+`ledger.json` has `version` (missing = 1). `migrate.FORMAT_VERSION` is what this tool understands (1 today).
+- Ledger newer than the tool: every operation refuses with `ledger_too_new` ("Upgrade agent-ledger"). `doctor` fails the `ledger.json` check. We never guess at an unknown format.
+- Ledger older than the tool: writes refuse with `ledger_outdated` until the lead runs `agent-ledger migrate`. Nothing is rewritten behind anyone's back.
+- `agent-ledger migrate [--check]` (lead only) runs the registered steps `MIGRATIONS[N]` (upgrade N to N+1) and bumps the version in ONE transaction, with a `migrated` event. A second migrator racing it re-reads and does nothing.
+- To change the format: bump `FORMAT_VERSION`, add the step, add a test, note it here. Never edit a released step.
+- No real migration exists yet. The mechanism is tested with a fake v1 to v2 step on both backends (`tests/lead/test_migrate.py`, `tests/lead/test_migrate_cli.py`). It is not exposed as an MCP tool on purpose: a migration is an administrator action.
+- Not covered: two clients on different tool versions writing at once. A too-new ledger refuses old clients, but an old client that read before the bump and writes after is stopped only by the next read of `ledger.json` (every write transaction re-reads it).

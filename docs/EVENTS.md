@@ -20,6 +20,7 @@ Changing a kind or a field below needs a line in `docs/handoff/REQUESTS.md` and 
 | `leave` | handle | `released` (task ids) |
 | `key_set` | handle | none (the key itself is in `members/<handle>.json` as `ssh_pubkey`, never in events) |
 | `compacted` | `ledger` | `events`, `threads`, `intents` (counts archived) |
+| `migrated` | `ledger` | `from`, `to` (format versions) |
 | `intent` | task id | none |
 | `conflict` | task id | `with` (handles), `thread`, `tasks`, `reasons` |
 | `negotiation_opened` | thread id | `participants`, `tasks` |
