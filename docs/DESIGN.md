@@ -156,3 +156,12 @@ Batching and a lock hint were not built: with pushes serialising at about 150 ms
 - `signing.verify_ledger(worktree)` checks the rules in the module docstring and caches verified commits in `.git/agent-ledger-verified`.
 - Known limits: it does not stop someone with push access from enrolling a new member record (invite flow guards that); keys of removed members are not retired; the signature proves identity, not that the author acted in good faith.
 - Tests: `tests/lead/test_signing.py` (unsigned commit, non-member key, key swap, default unsigned mode unchanged, cache).
+
+## L3 compaction
+`Ledger.compact(older_than_days=30)` (one transaction) moves events, resolved threads and dead intents older than the cutoff into `archive/{events,threads,intents}-YYYYMM.jsonl`, deduplicated by id. Decisions and handoffs stay as files. `Ledger.events()` and `Ledger.thread()` read the archive, so `report` numbers are identical before and after (tested on both backends). Compacting twice is a no-op; two compactors racing with a claim both finish and the claim lands (tested). 1,000 synthetic events collapse to at most 3 event files plus a few archive files. Not done: `report.load_events_from_dir` (Track A) does not read `archive/` yet; `docs/EVENTS.md` says so.
+
+## L4 overlap beyond declared globs (opt-in)
+`overlap.changed_files(repo, base)` lists files actually changed (working tree, untracked, and commits vs `base`); `Ledger.check_files(files)` returns which of them fall inside a peer's active intent. Tested: disjoint declared globs, yet an edit of a peer's file is caught. Not built: symbol-level checking with tree-sitter. Track C's hook is the consumer.
+
+## L5 presence tier: decision = cut (reasoned, not measured)
+A presence tier needs a heartbeat. Agents run as short CLI calls or per-turn MCP calls, not as a long-lived process, so nothing exists to heartbeat reliably; a second "who is online" source would also disagree with claim state. Liveness already exists: a claim renewed by `claim` and an intent each carry an expiry, and `sweep` escalates a thread when a participant has neither. The cost of a heartbeat would have been small (6 members at one push a minute is about 1.5% of the measured 6.5 pushes/s capacity), so the reason to cut is design fit, not load. Revisit only if dogfooding shows people want to see who is online between claims.
