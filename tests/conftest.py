@@ -1,51 +1,63 @@
-import subprocess
-from datetime import datetime, timedelta, timezone
+"""Shared pytest fixtures for agent-ledger QA."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
 
 import pytest
 
-from agent_ledger import GitBackend, Ledger, MemoryBackend, MemoryStore
-
-NAMES = ["alice", "bob", "chen", "dana", "eli", "fatima", "gus", "hana", "ivan", "jo"]
+from tests.harness import SimCluster
 
 
-class Clock:
-    def __init__(self):
-        self.t = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-    def __call__(self):
-        return self.t
-
-    def advance(self, **kw):
-        self.t += timedelta(**kw)
-
-
-class Cluster:
-    def __init__(self, kind, tmp_path, n):
-        self.clock, self.kind, self.backends, self.ledgers = Clock(), kind, {}, {}
-        if kind == "git":
-            bare = str(tmp_path / "remote.git")
-            subprocess.run(["git", "init", "-q", "--bare", "-b", "agent-ledger", bare], check=True)
-        else:
-            store = MemoryStore(self.clock)
-        self.tmp, self.n = tmp_path, n
-        for i, h in enumerate(NAMES[:n]):
-            if kind == "git":
-                b = GitBackend.open(bare, str(tmp_path / h), clock=self.clock, seed=i)
-                for k, v in (("user.email", f"{h}@x.test"), ("user.name", h)):
-                    subprocess.run(["git", "config", k, v], cwd=b.path, check=True)
-            else:
-                b = MemoryBackend(store)
-            self.backends[h] = b
-            self.ledgers[h] = Ledger(b, h)
-            self.ledgers[h].add_member(email=f"{h}@x.test", role="lead" if h == "alice" else "member")
-        self["alice"].configure(lead="alice")
-
-    def __getitem__(self, h):
-        return self.ledgers[h]
+def _try_import_core() -> dict[str, Any] | None:
+    """Attempt to import core agent-ledger modules when merged into main."""
+    for mod_name in ("agent_ledger.core", "agent_ledger.backend", "agent_ledger.backends"):
+        try:
+            mod = __import__(mod_name, fromlist=["LedgerBackend"])
+            if hasattr(mod, "LedgerBackend") or hasattr(mod, "GitBackend"):
+                return {"module": mod}
+        except ImportError:
+            continue
+    return None
 
 
-@pytest.fixture(params=["memory", "git"])
-def make(request, tmp_path):
-    def _make(n=6):
-        return Cluster(request.param, tmp_path, n)
-    return _make
+@pytest.fixture(params=[2, 6, 10], ids=["N=2", "N=6", "N=10"])
+def sim_cluster(request: pytest.FixtureRequest, tmp_path: Path) -> SimCluster:
+    """Parameterised N=2/6/10 simulation cluster with bare remote + N clones."""
+    return SimCluster.create(tmp_path, n=request.param)
+
+
+@pytest.fixture
+def sim_cluster_6(tmp_path: Path) -> SimCluster:
+    """Six-person simulation cluster: alice (lead), bob, chen, dana, eli, fatima."""
+    return SimCluster.create(tmp_path, n=6)
+
+
+@pytest.fixture
+def require_core() -> dict[str, Any]:
+    """Skip tests cleanly until core LedgerBackend & negotiation land on main."""
+    core = _try_import_core()
+    if core is None:
+        pytest.skip("Waiting for core package (DESIGN.md sections 3-7) to merge into main")
+    return core
+
+
+@pytest.fixture
+def require_cli() -> str:
+    """Skip tests cleanly until agent-ledger CLI lands on main."""
+    exe = shutil.which("agent-ledger")
+    if exe is None:
+        pytest.skip("Waiting for agent-ledger CLI (DESIGN.md sections 3-9) to merge into main")
+    return exe
+
+
+@pytest.fixture(params=["memory", "git"], ids=["MemoryBackend", "GitBackend"])
+def backend_kind(request: pytest.FixtureRequest, require_core: dict[str, Any]) -> str:
+    """Parameterise negotiation/core tests over both MemoryBackend and GitBackend."""
+    return str(request.param)
+
+
+# core-level cluster fixture (MemoryBackend / GitBackend), used by tests/test_core.py
+from tests.core_cluster import make  # noqa: E402,F401
