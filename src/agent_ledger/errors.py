@@ -85,3 +85,8 @@ class StaleStateError(LedgerError):
 
 class InvalidStateError(LedgerError):
     code = "invalid_state"
+
+
+class CorruptRecordError(LedgerError):
+    """A ledger file is not valid JSON. Single reads fail loudly; list reads skip it with a warning."""
+    code = "corrupt_record"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import random
 import subprocess
 import threading
@@ -16,7 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Callable, Protocol, TypeVar
 
-from .errors import Abort, BackendError, LedgerBusyError  # noqa: F401
+from .errors import Abort, BackendError, CorruptRecordError, LedgerBusyError  # noqa: F401
 
 T = TypeVar("T")
 Clock = Callable[[], datetime]
@@ -84,8 +85,15 @@ class Tx:
         return "ledger.json" if kind == "ledger" else f"{kind}/{id}.json"
 
     def get(self, kind: str, id: str) -> dict | None:
-        t = self.get_text(self._p(kind, id))
-        return json.loads(t) if t is not None else None
+        path = self._p(kind, id)
+        t = self.get_text(path)
+        if t is None:
+            return None
+        try:
+            return json.loads(t)
+        except ValueError:
+            # never treat as "missing": a writer could then overwrite evidence of tampering
+            raise CorruptRecordError(f"{path} is not valid JSON; fix or remove it on the ledger branch")
 
     read = get
 
@@ -102,7 +110,10 @@ class Tx:
         out = []
         for p in self.paths(f"{kind}/"):
             if p.endswith(".json"):
-                out.append(json.loads(self.get_text(p)))
+                try:
+                    out.append(json.loads(self.get_text(p)))
+                except ValueError:
+                    print(f"agent-ledger: skipping corrupt record {p} (not valid JSON)", file=sys.stderr)
         return out
 
     def emit(self, actor: str, kind: str, subject: str, data: dict | None = None) -> None:
