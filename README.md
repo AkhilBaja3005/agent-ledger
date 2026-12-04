@@ -41,6 +41,7 @@ All of it lives on a separate git branch (`agent-ledger`) in your repo's existin
 - Writes are serialised by git. About 6 to 7 events per second regardless of team size. Under a sustained flood of 10 writers a few events can fail (they report an error, they are not lost silently).
 - Not proven in daily use yet. [docs/DOGFOOD.md](docs/DOGFOOD.md) has a one-week trial protocol.
 - macOS and Linux only.
+- See [docs/RISKS.md](docs/RISKS.md) for the full risk register.
 
 ## Install
 
