@@ -509,7 +509,37 @@ def handoff(task: str, summary: str = typer.Option(..., "--summary"),
 @app.command("sync")
 def sync(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Fetch the ledger and run housekeeping (expire claims, escalate stalled threads, tie-breaks)."""
-    _run(json, lambda: (lambda r: (r, _txt(r["sweep"])))(ops.sync(repo)))
+    def text(r):
+        n = r["notified"]
+        return "\n".join(n["lines"] + [f"notify failed: {f}" for f in n["failed"]] + [_txt(r["sweep"])])
+    _run(json, lambda: (lambda r: (r, text(r)))(ops.sync(repo)))
+
+
+notify_app = typer.Typer(help="Opt-in notifications on escalated/resolved (config stays in local git config).",
+                         no_args_is_help=True)
+app.add_typer(notify_app, name="notify")
+
+
+@notify_app.command("set")
+def notify_set(provider: list[str] = typer.Option(..., "--provider", help="stdout | webhook | gh-issue-comment (repeatable)"),
+               url: Optional[str] = typer.Option(None, "--url", help="Webhook URL (stored only in .git/config)."),
+               issue: Optional[str] = typer.Option(None, "--issue", help="Issue number or URL for gh-issue-comment."),
+               repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Enable providers. Existing escalations/resolutions are marked as seen, not announced."""
+    _run(json, lambda: (lambda r: (r, "notifications: " + ", ".join(r["notify"]["providers"])))(
+        ops.notify_set(repo, provider, url, issue)))
+
+
+@notify_app.command("show")
+def notify_show(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Show the config (webhook URL is hidden)."""
+    _run(json, lambda: (lambda r: (r, _txt(r["notify"])))(ops.notify_show(repo)))
+
+
+@notify_app.command("off")
+def notify_off(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Turn notifications off."""
+    _run(json, lambda: (lambda r: (r, "notifications off"))(ops.notify_off(repo)))
 
 
 @app.command("report")

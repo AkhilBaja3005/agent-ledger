@@ -116,7 +116,9 @@ def sync(repo):
         hooks.write_cache(toplevel(repo), hooks.build_cache(L.b, L.me, synced=True))
     except Exception:  # noqa: BLE001  cache is best effort
         pass
-    return {"sweep": res, "board": {k: v for k, v in L.board().items() if k in ("ready", "decisions")}}
+    from . import notify
+    note = notify.process(toplevel(repo), L.b, L.events())
+    return {"notified": note, "sweep": res, "board": {k: v for k, v in L.board().items() if k in ("ready", "decisions")}}
 
 
 def board(repo):
@@ -286,3 +288,23 @@ def diff_snapshots(old: dict[str, str], new: dict[str, str]) -> list[dict]:
 def format_change(c: dict) -> str:
     return {"added": f"+ {c['key']}: {c.get('value')}", "removed": f"- {c['key']} (was {c.get('was')})",
             "changed": f"~ {c['key']}: {c.get('was')} -> {c.get('value')}"}[c["change"]]
+
+
+# ------------------------------------------------------------------ notifications config
+
+def notify_set(repo, providers, url=None, issue=None) -> dict:
+    from . import notify
+    top = toplevel(repo)
+    view = notify.set_config(top, _csv(providers), url, issue)
+    notify.mark_baseline(top, ledger(repo).events())  # do not announce history
+    return {"notify": view}
+
+
+def notify_show(repo) -> dict:
+    from . import notify
+    return {"notify": notify.safe_view(notify.get_config(toplevel(repo)))}
+
+
+def notify_off(repo) -> dict:
+    from . import notify
+    return {"notify": notify.disable(toplevel(repo))}
