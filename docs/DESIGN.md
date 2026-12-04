@@ -130,3 +130,17 @@ Added by the phase2-3-cli session (2026-12-04). None change the architecture; al
 10. **Hooks are warn-only and Claude Code + git only.** Claude Code: PreToolUse on `Edit|Write|MultiEdit`, prints `systemMessage` + `additionalContext` and never a `permissionDecision` (format checked against code.claude.com hooks docs, 2026-12-04). git: `pre-commit` block between `# agent-ledger-begin/end` markers, always exit 0, silent if the binary is missing. Hooks have a 6 s timeout and swallow all errors. Conflict = another member's active, unexpired intent whose `touch_paths`/`avoid_paths` glob matches (`**` supported). Install: `agent-ledger hook install|uninstall`.
 11. **`connect`.** `agent-ledger connect claude-code|antigravity [--run]` prints (or runs after confirmation) `claude mcp add -s project agent-ledger -- agent-ledger mcp` or `agy mcp add agent-ledger agent-ledger mcp`.
 12. **Env hardening needed in GitBackend.** Git exports `GIT_DIR`/`GIT_INDEX_FILE` to hooks. Any ledger git call made from inside a hook must clear `GIT_*` env first (the hook entry does this; the lead's GitBackend should pass a scrubbed env itself).
+
+## Measured push-retry rates (Phase 5)
+`scripts/storm_bench.py N 50`: N writers, 50 events each, all concurrent, one bare remote on the local disk, one macOS machine, one run per cell (not statistics). Retry cap 25 for the first table, 40 for the second.
+
+| N | cap | events present | pushes | rejected | rejection rate | time | worst retries on one write |
+|---|---|---|---|---|---|---|---|
+| 2 | 25 | 100/100 | 110 | 10 | 9% | 15 s | 10 |
+| 6 | 25 | 298/300 | 446 | 148 | 33% | 48 s | 20 |
+| 10 | 25 | 491/500 | 860 | 369 | 43% | 77 s | 22 |
+| 6 | 40 | 300/300 | 407 | 107 | 26% | 46 s | 34 |
+| 10 | 40 | 497/500 | 835 | 338 | 40% | 75 s | 39 |
+
+Reading: throughput is flat at about 6.5 events/s whatever N is, because pushes serialise on the remote. At N=6 with cap 40 nothing was lost. At N=10 three events out of 500 still failed with `LedgerBusyError` (an error, never a silent loss). A sustained 50-events-each storm is far harsher than real use, where a writer emits an event per agent action. Default cap is now **40**. A fairer scheme (a queue or lock hint) is the fix if N=10 must be lossless.
+The `report` command estimates the rejection rate from `data.attempt` on events; it came out lower than the exact count (e.g. 25% vs 33% at N=6, cap 25) because a transaction that exhausts its retries writes no event. Treat the report figure as a lower bound.

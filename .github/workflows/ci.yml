@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -U pip
+          .venv/bin/python -m pip install -e ".[dev,mcp]"
+
+      - name: Git identity (tests create commits in temp repos)
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "ci"
+          git config --global init.defaultBranch main
+
+      # Full suite: core (Memory + Git backends), invites, setup, N=2/6/10 concurrency,
+      # push storm, negotiation, e2e acceptance, report. The CLI must be on PATH.
+      - name: Run all tests
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          python -m pytest -q -p no:cacheprovider --durations=10
+
+      - name: Retry-rate benchmark (N=6, informational)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: .venv/bin/python scripts/storm_bench.py 6 20

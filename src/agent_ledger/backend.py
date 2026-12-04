@@ -60,6 +60,7 @@ class Tx:
         self._base = base
         self.now = now
         self.pending: dict[str, str | None] = {}
+        self.attempt = 0  # number of rejected pushes before this try; recorded in events
 
     # raw text
     def get_text(self, path: str) -> str | None:
@@ -113,7 +114,8 @@ class Tx:
         self.put_text(
             f"events/{day}/{stamp}-{eid}.json",
             json.dumps({"id": eid, "ts": ts, "actor": actor, "kind": kind,
-                        "subject": subject, "data": data or {}}, sort_keys=True) + "\n",
+                        "subject": subject, "data": {**(data or {}), "attempt": self.attempt}},
+                       sort_keys=True) + "\n",
         )
 
     def dirty(self) -> bool:
@@ -230,7 +232,7 @@ class CloneBackend:
     """
 
     def __init__(self, path: str, branch: str = "agent-ledger", remote: str = "origin",
-                 clock: Clock = utcnow, max_tries: int = 25, base_delay: float = 0.1,
+                 clock: Clock = utcnow, max_tries: int = 40, base_delay: float = 0.1,
                  max_delay: float = 2.0, seed: int | None = None):
         self.path, self.branch, self.remote = path, branch, remote
         self.clock, self.max_tries = clock, max_tries
@@ -289,6 +291,7 @@ class CloneBackend:
             for attempt in range(self.max_tries):
                 self.sync()
                 tx = Tx(_FsBase(self.path), self.now())
+                tx.attempt = attempt
                 result = fn(tx)  # re-run on fresh state each attempt
                 if not tx.dirty():
                     return result

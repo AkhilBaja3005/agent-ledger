@@ -116,7 +116,7 @@ class Ledger:
             t = {"id": id, "title": title, "deps": deps or [], "status": "open",
                  "claim": None, "handoff": None, "created_by": self.me}
             tx.put("tasks", id, t)
-            tx.emit(self.me, "task_created", id)
+            tx.emit(self.me, "task_created", id, {"deps": deps or []})
             return t
         return self.b.transact(f"task {id}", fn)
 
@@ -238,7 +238,9 @@ class Ledger:
                 peers = {c_["owner"] for c_ in conflicts}
                 tasks = {task} | {c_["task"] for c_ in conflicts}
                 thread = self._open_or_join(tx, peers, tasks, conflicts)
-                tx.emit(self.me, "conflict", task, {"with": sorted(peers), "thread": thread["id"]})
+                tx.emit(self.me, "conflict", task, {"with": sorted(peers), "thread": thread["id"],
+                                                     "tasks": sorted(tasks),
+                                                     "reasons": [r for c_ in conflicts for r in c_["reasons"]]})
             return {"intent": intent, "conflicts": conflicts, "thread": thread}
         return self.b.transact(f"intent {task} by {self.me}", fn)
 
@@ -259,7 +261,7 @@ class Ledger:
               "created": iso(tx.now), "updated": iso(tx.now),
               "reasons": [r for c_ in conflicts for r in c_["reasons"]]}
         tx.put("threads", th["id"], th)
-        tx.emit(self.me, "negotiation_opened", th["id"], {"participants": th["participants"]})
+        tx.emit(self.me, "negotiation_opened", th["id"], {"participants": th["participants"], "tasks": th["tasks"]})
         return th
 
     # ------------------------------------------------------------ negotiation
@@ -412,7 +414,8 @@ class Ledger:
         th["decision"] = did
         th["proposal"] = None
         th["resolved"] = iso(tx.now)
-        tx.emit(self.me, "resolved", th["id"], {"outcome": outcome, "decision": did, "rounds": th["round"]})
+        tx.emit(self.me, "resolved", th["id"], {"outcome": outcome, "decision": did, "rounds": th["round"],
+                                                "human": humans, "tasks": th["tasks"]})
         return rec
 
     @staticmethod
