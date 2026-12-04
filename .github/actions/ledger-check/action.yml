@@ -1,0 +1,84 @@
+name: "agent-ledger PR check"
+description: "Read-only check reporting PR paths claimed by peers and covering ledger decisions."
+inputs:
+  mode:
+    description: "Check mode: 'warn' (always exit 0) or 'fail' (exit 1 when peer-claimed conflicts exist)."
+    required: false
+    default: "warn"
+  ledger-branch:
+    description: "Name of the orphan ledger branch on origin."
+    required: false
+    default: "agent-ledger"
+  github-token:
+    description: "GitHub token with contents:read and pull-requests:write."
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Checkout ledger branch (read-only)
+      id: ledger
+      shell: bash
+      run: |
+        set -euo pipefail
+        if git ls-remote --heads origin "${{ inputs.ledger-branch }}" | grep -q "${{ inputs.ledger-branch }}"; then
+          git fetch --depth 1 origin "${{ inputs.ledger-branch }}"
+          WT_DIR="${{ runner.temp }}/agent-ledger-wt"
+          rm -rf "$WT_DIR"
+          git worktree add --detach "$WT_DIR" FETCH_HEAD
+          echo "wt=$WT_DIR" >> "$GITHUB_OUTPUT"
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "present=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Collect PR changed files
+      if: steps.ledger.outputs.present == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        BASE_SHA="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
+        git fetch --depth 1 origin "$BASE_SHA" || true
+        git diff --name-only "$BASE_SHA"...HEAD > "${{ runner.temp }}/pr-files.txt" || \
+          git diff --name-only HEAD~1..HEAD > "${{ runner.temp }}/pr-files.txt"
+
+    - name: Run read-only prcheck
+      if: steps.ledger.outputs.present == 'true'
+      id: prcheck
+      shell: bash
+      run: |
+        set +e
+        python -m agent_ledger.prcheck \
+          --ledger-dir "${{ steps.ledger.outputs.wt }}" \
+          --files-file "${{ runner.temp }}/pr-files.txt" \
+          --author "${{ github.event.pull_request.user.login || github.actor }}" \
+          --mode "${{ inputs.mode }}" \
+          --comment-out "${{ runner.temp }}/prcheck-comment.md"
+        rc=$?
+        echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Post or update PR comment
+      if: steps.ledger.outputs.present == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        PR_NUM="${{ github.event.pull_request.number }}"
+        REPO="${{ github.repository }}"
+        BODY_FILE="${{ runner.temp }}/prcheck-comment.md"
+        EXISTING_ID=$(gh api "repos/${REPO}/issues/${PR_NUM}/comments" \
+          --jq '.[] | select(.body | contains("<!-- agent-ledger-prcheck -->")) | .id' | head -n1 || true)
+        if [ -n "$EXISTING_ID" ]; then
+          gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -F "body=@${BODY_FILE}" >/dev/null
+        else
+          gh pr comment "$PR_NUM" --body-file "$BODY_FILE"
+        fi
+
+    - name: Enforce mode
+      if: steps.ledger.outputs.present == 'true'
+      shell: bash
+      run: |
+        exit "${{ steps.prcheck.outputs.exit_code || 0 }}"
