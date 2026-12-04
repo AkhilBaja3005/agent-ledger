@@ -14,7 +14,7 @@ TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}
 SPEC: dict[str, set[str]] = {
     "configure": set(), "member_joined": {"invited_by"}, "task_created": {"deps"},
     "claim": set(), "claim_renewed": set(), "claim_lost": {"held_by"}, "claim_expired": {"owner"},
-    "release": set(), "leave": {"released"}, "key_set": set(), "compacted": {"events", "threads", "intents"}, "migrated": {"from", "to"}, "intent": set(),
+    "release": set(), "leave": {"released"}, "key_set": set(), "compacted": {"events", "threads", "intents"}, "migrated": {"from", "to"}, "lead_transferred": {"from", "to", "retargeted"}, "intent": set(),
     "conflict": {"with", "thread", "tasks", "reasons"},
     "negotiation_opened": {"participants", "tasks"}, "thread_joined": set(),
     "propose": {"round"}, "accept": {"round"}, "reject": {"round"}, "counter": {"round"},

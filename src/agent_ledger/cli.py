@@ -45,7 +45,7 @@ def _run(json_out: bool, fn: Callable[[], tuple[dict, str]]):
     except BackendError as e:
         _fail(json_out, e, "backend")
     if json_out:
-        typer.echo(_json.dumps({"ok": True, **data}, indent=2))
+        typer.echo(_json.dumps({"ok": True, **ops.mark_untrusted(data)}, indent=2))
     else:
         typer.echo(text)
 
@@ -291,6 +291,8 @@ def setup_cmd(
     yes: bool = typer.Option(False, "--yes", help="Do not ask before each action."),
     tool: str = typer.Option("unknown", help="Your agent tool label for the member record."),
     handle: Optional[str] = typer.Option(None, help="Your handle (default: from git email)."),
+    sign: bool = typer.Option(False, "--sign", help="Also turn on signed ledger commits: use or create an SSH "
+                              "signing key (asks first, never overwrites) and register its public key."),
     repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
 ):
     """One command: init/join, doctor, connect detected agent tools, hooks, protocol snippets. Idempotent."""
@@ -301,7 +303,7 @@ def setup_cmd(
             raise LedgerError("Pass --yes with --json.", "bad_args")
         say = (lambda m: None) if json else (lambda m: typer.echo(m, err=True))
         ask = (lambda m: True) if yes else (lambda m: typer.confirm(m, default=True, err=True))
-        r = setupmod.run_setup(repo, code, handle=handle, tool=tool, say=say, ask=ask)
+        r = setupmod.run_setup(repo, code, handle=handle, tool=tool, say=say, ask=ask, sign=sign)
         if not r["ok"]:
             if json:
                 typer.echo(_json.dumps(r, indent=2))
@@ -420,10 +422,11 @@ def intent_post(task: str = typer.Option(..., "--task"),
                 touch_interfaces: Optional[str] = typer.Option(None, "--touch-interfaces"),
                 avoid_paths: Optional[str] = typer.Option(None, "--avoid-paths"),
                 ttl_s: Optional[int] = typer.Option(None, "--ttl-s"),
+                allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
                 repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Post intent; opens a negotiation thread if it overlaps a peer's."""
     def go():
-        r = ops.intent_post(repo, task, touch_paths, touch_interfaces, avoid_paths, ttl_s)
+        r = ops.intent_post(repo, task, touch_paths, touch_interfaces, avoid_paths, ttl_s, allow_secret)
         return r, (f"conflict: thread {r['thread_id']}" if r["thread_id"] else "intent posted, no conflicts")
     _run(json, go)
 
@@ -455,10 +458,11 @@ def propose(thread: str, plan: str = typer.Option("{}", help='JSON: {"TASK": {"a
             rationale: str = typer.Option(..., "--rationale"),
             scope_change: bool = typer.Option(False, "--scope-change"),
             interface_change: bool = typer.Option(False, "--interface-change"),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Propose a plan on a thread. Scope/interface changes escalate to a human."""
     _run(json, lambda: (lambda r: (r, f"thread {r['status']}, rev {r['rev']}"))(
-        ops.propose(repo, thread, plan, rationale, scope_change, interface_change)))
+        ops.propose(repo, thread, plan, rationale, scope_change, interface_change, allow_secret)))
 
 
 @app.command("respond")
@@ -468,17 +472,19 @@ def respond(thread: str, type: str = typer.Argument(..., help="accept | reject |
             plan: Optional[str] = typer.Option(None, help="JSON plan (counter only)."),
             scope_change: bool = typer.Option(False, "--scope-change"),
             interface_change: bool = typer.Option(False, "--interface-change"),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Accept, reject or counter the current proposal."""
     _run(json, lambda: (lambda r: (r, f"thread {r['status']}, rev {r['rev']}"))(
-        ops.respond(repo, thread, type, rev, rationale, plan, scope_change, interface_change)))
+        ops.respond(repo, thread, type, rev, rationale, plan, scope_change, interface_change, allow_secret)))
 
 
 @app.command("escalate")
 def escalate(thread: str, reason: str = typer.Option(..., "--reason"),
+             allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
              repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Escalate a thread to the lead / humans."""
-    _run(json, lambda: (lambda r: (r, "escalated"))(ops.escalate(repo, thread, reason)))
+    _run(json, lambda: (lambda r: (r, "escalated"))(ops.escalate(repo, thread, reason, allow_secret)))
 
 
 @app.command("resolve")
@@ -487,10 +493,11 @@ def resolve(thread: str, outcome: str = typer.Option(..., "--outcome"),
             plan: Optional[str] = typer.Option(None, help="JSON plan to apply."),
             tiebreak: bool = typer.Option(False, "--tiebreak", help="Apply the deterministic tie-break instead."),
             force: bool = typer.Option(False, "--force", help="With --tiebreak: skip the escalation wait."),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Record a human decision on an escalated thread (lead/escalation target), or --tiebreak."""
     def go():
-        r = ops.tiebreak(repo, thread, force) if tiebreak else ops.resolve(repo, thread, outcome, rationale, plan)
+        r = ops.tiebreak(repo, thread, force) if tiebreak else ops.resolve(repo, thread, outcome, rationale, plan, allow_secret)
         return r, f"decision {r['decision']['id']}"
     _run(json, go)
 
@@ -500,10 +507,11 @@ def handoff(task: str, summary: str = typer.Option(..., "--summary"),
             contract: list[str] = typer.Option([], "--contract", help="Repeatable."),
             gotcha: list[str] = typer.Option([], "--gotcha"),
             followup: list[str] = typer.Option([], "--followup"),
+            allow_secret: bool = typer.Option(False, "--allow-secret", help="Write even if the text looks like a secret."),
             repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Finish a task: record what changed, contracts, gotchas, follow-ups. Unblocks dependents."""
     _run(json, lambda: (lambda r: (r, f"done; unblocked: {', '.join(r['unblocked']) or 'none'}"))(
-        ops.handoff(repo, task, summary, contract, gotcha, followup)))
+        ops.handoff(repo, task, summary, contract, gotcha, followup, allow_secret)))
 
 
 @app.command("sync")
@@ -574,6 +582,18 @@ app.add_typer(key_app, name="key")
 def key_set(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
     """Record your public key (git config user.signingkey) on your member record."""
     _run(json, lambda: (lambda r: (r, f"key registered for {r['handle']}"))(ops.key_set(repo)))
+
+
+lead_app = typer.Typer(help="Lead role.", no_args_is_help=True)
+app.add_typer(lead_app, name="lead")
+
+
+@lead_app.command("transfer")
+def lead_transfer(handle: str = typer.Argument(..., help="Existing member who becomes the lead."),
+                  repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Hand the lead role to another member (current lead only). Escalated threads follow the new lead."""
+    _run(json, lambda: (lambda r: (r, f"lead is now {handle}; {len(r['lead']['retargeted'])} escalated thread(s) "
+                                      "retargeted"))(ops.lead_transfer(repo, handle)))
 
 
 @app.command("report")
