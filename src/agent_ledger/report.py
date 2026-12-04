@@ -16,18 +16,45 @@ from typing import Any, Iterable
 
 
 def load_events_from_dir(ledger_dir: Path) -> list[dict[str, Any]]:
-    """Read all JSON event files under `<ledger_dir>/events/<yyyymmdd>/*.json`."""
-    root = ledger_dir / "events"
-    if not root.is_dir():
-        return []
+    """Read all JSON event files under `events/` and `archive/events-*.jsonl`, sorted and deduplicated."""
     events: list[dict[str, Any]] = []
-    for path in sorted(root.rglob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if isinstance(data, dict):
-            events.append(data)
+    seen_ids: set[str] = set()
+
+    def _add(data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        eid = data.get("id")
+        if eid is not None:
+            key = str(eid)
+            if key in seen_ids:
+                return
+            seen_ids.add(key)
+        events.append(data)
+
+    root = ledger_dir / "events"
+    if root.is_dir():
+        for path in sorted(root.rglob("*.json")):
+            try:
+                _add(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError):
+                continue
+
+    archive = ledger_dir / "archive"
+    if archive.is_dir():
+        for path in sorted(archive.glob("events-*.jsonl")):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    _add(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+
+    events.sort(key=lambda e: (str(e.get("ts", "")), str(e.get("id", ""))))
     return events
 
 
