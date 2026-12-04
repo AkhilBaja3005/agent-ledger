@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json as _json
-import subprocess
+import shlex
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -10,13 +10,14 @@ from typing import Callable, Optional
 
 import typer
 
+from . import connect as connectmod
 from . import gh as ghmod
+from . import hooks
 from . import membership as ms
 from .backend import BackendError, GitBackend, LedgerBusyError
 from .doctor import run_doctor
 from .errors import AlreadyInitialized, InvalidInvite, LedgerError, NotInitialized
 
-DEFAULT_BRANCH = "agent-ledger"
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Git-backed coordination ledger for coding agents.")
 
 JsonOpt = typer.Option(False, "--json", help="Machine-readable output.")
@@ -48,45 +49,8 @@ def _run(json_out: bool, fn: Callable[[], tuple[dict, str]]):
         typer.echo(text)
 
 
-def _git(repo: Path, *a: str) -> str:
-    r = subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def _toplevel(repo: Optional[Path]) -> Path:
-    p = repo or Path.cwd()
-    top = _git(p, "rev-parse", "--show-toplevel")
-    if not top:
-        raise LedgerError(f"{p} is not inside a git repository.", "not_git")
-    return Path(top)
-
-
-def _email(repo: Path) -> str:
-    e = _git(repo, "config", "user.email")
-    if not e:
-        raise LedgerError("git user.email is not set.", "no_identity")
-    return e
-
-
-def _branch(repo: Path) -> str:
-    return _git(repo, "config", "agent-ledger.branch") or DEFAULT_BRANCH
-
-
-def _open(repo_opt: Optional[Path]):
-    """Backend + email + actor for an already-initialised repo."""
-    repo = _toplevel(repo_opt)
-    be = GitBackend(repo, branch=_branch(repo))
-    if not be.attached():
-        if be.remote_url() and be.remote_has_branch():
-            be.attach()
-        else:
-            raise NotInitialized("No ledger on this repo. Run `agent-ledger init` or `agent-ledger join <code>`.")
-    email = _email(repo)
-    return be, email, ms.resolve_actor(be, email)
-
-
-def _remember_branch(repo: Path, branch: str) -> None:
-    subprocess.run(["git", "config", "agent-ledger.branch", branch], cwd=repo, check=True)
+from .session import (DEFAULT_BRANCH, configured_branch as _branch, open_ledger as _open,  # noqa: E402
+                      remember_branch as _remember_branch, toplevel as _toplevel, user_email as _email)
 
 
 def _norm(url: str) -> str:
@@ -282,6 +246,93 @@ def doctor(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
                 typer.echo(text)
             raise typer.Exit(1)
         return {"checks": checks}, text
+    _run(json, go)
+
+
+# ------------------------------------------------------- MCP / hooks
+
+@app.command("mcp")
+def mcp_cmd():
+    """Run the MCP server on stdio (repo: $AGENT_LEDGER_REPO or cwd)."""
+    try:
+        from .mcp_server import main as serve
+    except ModuleNotFoundError as e:
+        typer.echo(f"error: MCP SDK missing ({e}). Install: uv tool install 'agent-ledger[mcp]'", err=True)
+        raise typer.Exit(1)
+    serve()
+
+
+@app.command()
+def connect(
+    tool: str = typer.Argument(..., help="claude-code | antigravity"),
+    scope: str = typer.Option("project", help="claude-code scope: local | project | user."),
+    run: bool = typer.Option(False, "--run", help="Run the command (asks first unless --yes)."),
+    yes: bool = typer.Option(False, "--yes"), json: bool = JsonOpt,
+):
+    """Show (or run) the command that registers the MCP server with your agent tool."""
+    def go():
+        cmd = connectmod.connect_command(tool, scope)
+        shown = shlex.join(cmd)
+        data: dict = {"command": cmd, "ran": False}
+        text = [f"Register with {tool}:\n  {shown}"]
+        if tool == "antigravity":
+            text.append("Antigravity reads AGENTS.md from the launch dir up to the repo root; "
+                        "it has no verified hook system, so it uses MCP + AGENTS.md only.")
+        if run and (yes or (not json and typer.confirm("Run this command now?", default=False, err=True))):
+            connectmod.run_connect(cmd)
+            data["ran"] = True
+            text.append("Registered.")
+        elif run and json:
+            text.append("(not run: pass --yes with --json)")
+        return data, "\n".join(text)
+    _run(json, go)
+
+
+hook_app = typer.Typer(help="Warn-only hooks (never block).")
+app.add_typer(hook_app, name="hook")
+
+
+@hook_app.command("claude-pretool")
+def hook_claude():
+    """Claude Code PreToolUse hook entry (reads JSON on stdin)."""
+    out = hooks.claude_pretool(sys.stdin.read())
+    if out:
+        typer.echo(_json.dumps(out))
+
+
+@hook_app.command("pre-commit")
+def hook_precommit():
+    """git pre-commit entry: warns about staged files overlapping others' intents."""
+    w = hooks.git_precommit()
+    if w:
+        typer.echo(w, err=True)
+
+
+@hook_app.command("install")
+def hook_install(
+    claude: bool = typer.Option(True, help="Install Claude Code PreToolUse hook (.claude/settings.json)."),
+    git: bool = typer.Option(True, help="Install git pre-commit hook."),
+    repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
+):
+    """Install warn-only hooks into this repo (idempotent)."""
+    def go():
+        top = _toplevel(repo)
+        done = {}
+        if claude:
+            done["claude"] = str(hooks.install_claude(top))
+        if git:
+            done["git"] = str(hooks.install_git(top))
+        return {"installed": done}, "Installed (warn-only): " + ", ".join(f"{k}={v}" for k, v in done.items())
+    _run(json, go)
+
+
+@hook_app.command("uninstall")
+def hook_uninstall(repo: Optional[Path] = RepoOpt, json: bool = JsonOpt):
+    """Remove the hooks this tool installed."""
+    def go():
+        top = _toplevel(repo)
+        r = {"claude": hooks.uninstall_claude(top), "git": hooks.uninstall_git(top)}
+        return {"removed": r}, f"Removed: {r}"
     _run(json, go)
 
 
