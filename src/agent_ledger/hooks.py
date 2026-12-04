@@ -115,16 +115,21 @@ def read_cache(top: Path) -> dict | None:
         return None
 
 
-def refresh_cache(top: Path) -> dict:
-    """Fetch the ledger (best effort) and rewrite the cache. A dead network still refreshes from local state."""
+def refresh_cache(top: Path, fetch: bool = True) -> dict:
+    """Rewrite the cache. With fetch, sync from origin first (best effort: a dead network still refreshes from
+    local state). Without fetch, read only the local ledger worktree (no network at all)."""
     from .session import open_ledger
     be, _, actor = open_ledger(top)
-    try:
-        be.sync()
-        synced = True
-    except Exception:  # noqa: BLE001
-        synced = False
+    synced = False
+    if fetch:
+        try:
+            be.sync()
+            synced = True
+        except Exception:  # noqa: BLE001
+            pass
     c = build_cache(be, actor.handle, synced)
+    if not fetch:
+        c["fetched_at"] = 0  # local-only snapshot: counts as stale so a background refresh follows
     write_cache(top, c)
     return c
 
@@ -163,6 +168,12 @@ def enforcement_mode(top: Path, cache: dict | None) -> str:
 def fast_check(top: Path, paths: list[str]) -> dict | None:
     """Cache-only check: no network, no ledger read. Returns {conflicts, message, block} or None."""
     cache = read_cache(top)
+    if cache is None:
+        # cold start: snapshot the local ledger worktree (no network) so the first edit is already checked
+        try:
+            cache = refresh_cache(top, fetch=False)
+        except Exception:  # noqa: BLE001
+            cache = None
     if cache is None or time.time() - cache.get("fetched_at", 0) > CACHE_TTL_S:
         spawn_refresh(top)
     if cache is None:
@@ -170,16 +181,18 @@ def fast_check(top: Path, paths: list[str]) -> dict | None:
     conflicts = match_cache(cache, paths)
     if not conflicts:
         return None
-    return {"conflicts": conflicts, "message": format_warning(conflicts),
-            "block": enforcement_mode(top, cache) == "block"}
+    block = enforcement_mode(top, cache) == "block"
+    return {"conflicts": conflicts, "message": format_warning(conflicts, block), "block": block}
 
 
-def format_warning(conflicts: list[dict]) -> str:
+def format_warning(conflicts: list[dict], block: bool = False) -> str:
     lines = [f"agent-ledger: {c['path']} is covered by {c['owner']}'s active intent {c['intent']}"
              f" (pattern {c['pattern']}" + (f", task {c['task']}" if c.get("task") else "")
              + (f", thread {c['thread']}" if c.get("thread") else "") + ")."
              for c in conflicts]
-    return "\n".join(lines) + "\nCoordinate via the ledger (propose/negotiate) before editing."
+    tail = ("Blocked (agent-ledger enforcement=block). Coordinate via the ledger (propose/negotiate) first."
+            if block else "Warning only. Coordinate via the ledger (propose/negotiate) before editing.")
+    return "\n".join(lines) + "\n" + tail
 
 
 def _rel(top: Path, p: str) -> str:

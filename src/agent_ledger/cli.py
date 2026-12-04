@@ -329,7 +329,7 @@ def hook_precommit():
     """git pre-commit entry: warns about staged files overlapping others' intents."""
     r = hooks.git_precommit()
     if r:
-        typer.echo(r[0] + ("\nBlocked (agent-ledger.enforcement=block)." if r[1] else ""), err=True)
+        typer.echo(r[0], err=True)
         if r[1]:
             raise typer.Exit(hooks.BLOCK_EXIT)
 
