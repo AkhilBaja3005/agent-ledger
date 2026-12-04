@@ -45,6 +45,7 @@ Branch: `v2-qa` (worktree `../agent-ledger-qa`, merged `main` at `486b512`).
     - `tests/track_c/test_notify.py::test_one_post_per_event_none_on_repeat`
     - `tests/track_c/test_notify.py::test_failed_delivery_retries_and_never_fails_sync`
     - `tests/track_c/test_wheel_smoke.py::test_wheel_install_and_quickstart` (`uv build` 403 on `pypi.org/simple` in sandbox)
+  - Re-running `tests/track_c/test_notify.py` + `tests/track_c/test_wheel_smoke.py` outside the sandbox (`BypassSandbox`) passed: `8 passed in 73.67s` (effective full-suite result: `192 passed, 2 xfailed`).
 
 ## 3. Skipped / Xfailed Items and Why
 
