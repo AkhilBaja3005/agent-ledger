@@ -13,6 +13,7 @@ import typer
 from . import connect as connectmod
 from . import gh as ghmod
 from . import hooks
+from . import ops
 from . import membership as ms
 from .backend import BackendError, GitBackend, LedgerBusyError
 from .doctor import run_doctor
@@ -70,22 +71,9 @@ def init(
 ):
     """Create the ledger branch on origin and make you the lead."""
     def go():
-        top = _toplevel(repo)
-        email = _email(top)
-        be = GitBackend(top, branch=branch)
-        url = be.remote_url()
-        if not url:
-            raise LedgerError("No 'origin' remote. Add one first.", "no_remote")
-        if be.remote_has_branch():
-            raise AlreadyInitialized(f"Branch '{branch}' already exists on origin. Use `agent-ledger join <code>`.")
-        be.create_branch()
-        _remember_branch(top, branch)
-        ledger = ms.init_ledger(be, email=email, handle=handle, tool=tool, remote=url, branch=branch,
-                                invite_policy=invite_policy)
-        h = ledger["settings"]["lead"]
-        return ({"ledger": ledger, "handle": h, "branch": branch},
-                f"Ledger {ledger['id']} created on origin/{branch}. You are '{h}' (lead).\n"
-                f"Next: agent-ledger invite")
+        r = ops.init_repo(repo, branch=branch, handle=handle, tool=tool, invite_policy=invite_policy)
+        return r, (f"Ledger {r['ledger']['id']} created on origin/{branch}. You are '{r['handle']}' (lead).\n"
+                   f"Next: agent-ledger invite")
     _run(json, go)
 
 
@@ -100,27 +88,8 @@ def join(
 ):
     """Join a ledger with an invite code."""
     def go():
-        p = ms.decode_code(code)
-        top = _toplevel(repo)
-        email = _email(top)
-        be = GitBackend(top, branch=p["branch"])
-        url = be.remote_url()
-        if not url or _norm(url) != _norm(p["remote"]):
-            raise InvalidInvite()
-        try:
-            if not be.remote_has_branch():
-                raise InvalidInvite()
-        except BackendError as e:
-            raise LedgerError(f"Cannot reach origin ({e}). Do you have access to the repo?", "no_access")
-        be.attach()
-        try:
-            actor = ms.resolve_actor(be, email)
-            raise LedgerError(f"Already a member as '{actor.handle}'.", "already_member")
-        except ms.NotMember:
-            pass
-        _remember_branch(top, p["branch"])
-        m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool)
-        return ({"member": m, "handle": m["handle"]}, f"Joined as '{m['handle']}' ({m['role']}). Run `agent-ledger status`.")
+        r = ops.join_repo(repo, code, handle=handle, tool=tool)
+        return r, f"Joined as '{r['handle']}' ({r['member']['role']}). Run `agent-ledger status`."
     _run(json, go)
 
 
@@ -293,6 +262,33 @@ def connect(
     _run(json, go)
 
 
+@app.command("setup")
+def setup_cmd(
+    code: Optional[str] = typer.Argument(None, help="Invite code (omit to init a new ledger or reuse an existing one)."),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before each action."),
+    tool: str = typer.Option("unknown", help="Your agent tool label for the member record."),
+    handle: Optional[str] = typer.Option(None, help="Your handle (default: from git email)."),
+    repo: Optional[Path] = RepoOpt, json: bool = JsonOpt,
+):
+    """One command: init/join, doctor, connect detected agent tools, hooks, protocol snippets. Idempotent."""
+    from . import setup as setupmod
+
+    def go():
+        if json and not yes:
+            raise LedgerError("Pass --yes with --json.", "bad_args")
+        say = (lambda m: None) if json else (lambda m: typer.echo(m, err=True))
+        ask = (lambda m: True) if yes else (lambda m: typer.confirm(m, default=True, err=True))
+        r = setupmod.run_setup(repo, code, handle=handle, tool=tool, say=say, ask=ask)
+        if not r["ok"]:
+            if json:
+                typer.echo(_json.dumps(r, indent=2))
+            else:
+                typer.echo(setupmod.render(r))
+            raise typer.Exit(1)
+        return r, setupmod.render(r)
+    _run(json, go)
+
+
 hook_app = typer.Typer(help="Warn-only hooks (never block).")
 app.add_typer(hook_app, name="hook")
 
@@ -346,7 +342,6 @@ if __name__ == "__main__":
 
 
 # ------------------------------------------------------------------ core commands (thin wrappers over ops.py)
-from . import ops  # noqa: E402
 
 task_app = typer.Typer(help="Tasks and claims.", no_args_is_help=True)
 intent_app = typer.Typer(help="Intents.", no_args_is_help=True)

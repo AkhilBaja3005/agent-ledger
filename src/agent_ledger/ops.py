@@ -7,9 +7,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import membership as ms
+from .backend import BackendError, GitBackend
 from .core import Ledger
-from .errors import LedgerError
-from .session import open_ledger
+from .errors import AlreadyInitialized, InvalidInvite, LedgerError
+from .session import (DEFAULT_BRANCH, open_ledger, remember_branch, toplevel, user_email)
 
 
 def _csv(v) -> list[str]:
@@ -130,3 +132,51 @@ def event_emit(repo, kind, subject, data=None):
     L = ledger(repo)
     L.b.transact(f"event {kind}", lambda tx: tx.emit(L.me, kind, subject, _json(data, "data") or {}))
     return {"emitted": {"kind": kind, "subject": subject}}
+
+
+# ------------------------------------------------------------------ init / join (shared by CLI and setup)
+
+def _norm(url: str) -> str:
+    u = url.strip().rstrip("/")
+    return u[:-4] if u.endswith(".git") else u
+
+
+def init_repo(repo, *, branch: str = DEFAULT_BRANCH, handle=None, tool: str = "unknown",
+              invite_policy: str = "members") -> dict:
+    top = toplevel(repo)
+    email = user_email(top)
+    be = GitBackend(top, branch=branch)
+    url = be.remote_url()
+    if not url:
+        raise LedgerError("No 'origin' remote. Add one first.", "no_remote")
+    if be.remote_has_branch():
+        raise AlreadyInitialized(f"Branch '{branch}' already exists on origin. Use `agent-ledger join <code>`.")
+    be.create_branch()
+    remember_branch(top, branch)
+    ledger = ms.init_ledger(be, email=email, handle=handle, tool=tool, remote=url, branch=branch,
+                            invite_policy=invite_policy)
+    return {"ledger": ledger, "handle": ledger["settings"]["lead"], "branch": branch}
+
+
+def join_repo(repo, code: str, *, handle=None, tool: str = "unknown") -> dict:
+    p = ms.decode_code(code)
+    top = toplevel(repo)
+    email = user_email(top)
+    be = GitBackend(top, branch=p["branch"])
+    url = be.remote_url()
+    if not url or _norm(url) != _norm(p["remote"]):
+        raise InvalidInvite()
+    try:
+        if not be.remote_has_branch():
+            raise InvalidInvite()
+    except BackendError as e:
+        raise LedgerError(f"Cannot reach origin ({e}). Do you have access to the repo?", "no_access")
+    be.attach()
+    try:
+        actor = ms.resolve_actor(be, email)
+        raise LedgerError(f"Already a member as '{actor.handle}'.", "already_member")
+    except ms.NotMember:
+        pass
+    remember_branch(top, p["branch"])
+    m = ms.join_ledger(be, code, email=email, handle=handle, tool=tool)
+    return {"member": m, "handle": m["handle"]}

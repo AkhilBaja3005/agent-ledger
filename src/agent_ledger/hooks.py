@@ -114,6 +114,10 @@ def git_precommit(repo: Path | None = None) -> str | None:
     from .session import open_ledger, toplevel
     try:
         top = toplevel(repo)
+        from .session import configured_branch, git as _g
+        # the ledger's own commits (in the ledger worktree) must never trigger, or sync resets the index mid-commit
+        if _g(top, "rev-parse", "--abbrev-ref", "HEAD") == configured_branch(top):
+            return None
         staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=top, capture_output=True,
                                 text=True).stdout.split()
         if not staged:
