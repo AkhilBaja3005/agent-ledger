@@ -165,8 +165,21 @@ def enforcement_mode(top: Path, cache: dict | None) -> str:
     return "block" if mode == "block" else "warn"
 
 
-def fast_check(top: Path, paths: list[str]) -> dict | None:
-    """Cache-only check: no network, no ledger read. Returns {conflicts, message, block} or None."""
+def local_changes(top: Path) -> list[str]:
+    """Files really changed in this checkout (staged, unstaged, untracked), via local git only. Never raises."""
+    try:
+        from .overlap import changed_files
+        return changed_files(str(top))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def fast_check(top: Path, paths: list[str], changed: list[str] | None = None) -> dict | None:
+    """Cache-only check: no network, no ledger read. Returns {conflicts, message, block} or None.
+
+    `paths` are the files about to be edited/committed; `changed` are files already changed in the working tree
+    (from git). Both are matched against peers' intents, so a file touched without ever being declared still warns.
+    """
     cache = read_cache(top)
     if cache is None:
         # cold start: snapshot the local ledger worktree (no network) so the first edit is already checked
@@ -179,6 +192,10 @@ def fast_check(top: Path, paths: list[str]) -> dict | None:
     if cache is None:
         return None
     conflicts = match_cache(cache, paths)
+    seen = {(c["path"], c["intent"]) for c in conflicts}
+    for c in match_cache(cache, [p for p in (changed or []) if p not in paths]):
+        if (c["path"], c["intent"]) not in seen:
+            conflicts.append({**c, "changed": True})
     if not conflicts:
         return None
     block = enforcement_mode(top, cache) == "block"
@@ -186,7 +203,8 @@ def fast_check(top: Path, paths: list[str]) -> dict | None:
 
 
 def format_warning(conflicts: list[dict], block: bool = False) -> str:
-    lines = [f"agent-ledger: {c['path']} is covered by {c['owner']}'s active intent {c['intent']}"
+    lines = [f"agent-ledger: {c['path']}{' (already changed in your checkout)' if c.get('changed') else ''}"
+             f" is covered by {c['owner']}'s active intent {c['intent']}"
              f" (pattern {c['pattern']}" + (f", task {c['task']}" if c.get("task") else "")
              + (f", thread {c['thread']}" if c.get("thread") else "") + ")."
              for c in conflicts]
@@ -228,7 +246,7 @@ def claude_pretool(stdin_text: str) -> dict | None:
 
         def work():
             top = toplevel(Path(ev.get("cwd") or os.getcwd()))
-            return fast_check(top, [_rel(top, fp)])
+            return fast_check(top, [_rel(top, fp)], local_changes(top))
         r = _with_timeout(work)
         if not r:
             return None
@@ -256,7 +274,7 @@ def git_precommit(repo: Path | None = None) -> tuple[str, bool] | None:
         # git exports GIT_DIR/GIT_INDEX_FILE to hooks; they would redirect our own git calls
         for k in [k for k in os.environ if k.startswith("GIT_") and k not in ("GIT_SSH", "GIT_SSH_COMMAND")]:
             del os.environ[k]
-        r = _with_timeout(lambda: fast_check(top, staged))
+        r = _with_timeout(lambda: fast_check(top, staged, local_changes(top)))
         return (r["message"], r["block"]) if r else None
     except BaseException:  # noqa: BLE001
         return None
