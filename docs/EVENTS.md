@@ -18,6 +18,7 @@ Changing a kind or a field below needs a line in `docs/handoff/REQUESTS.md` and 
 | `claim_expired` | task id | `owner` |
 | `release` | task id | none |
 | `leave` | handle | `released` (task ids) |
+| `key_set` | handle | none (the key itself is in `members/<handle>.json` as `ssh_pubkey`, never in events) |
 | `intent` | task id | none |
 | `conflict` | task id | `with` (handles), `thread`, `tasks`, `reasons` |
 | `negotiation_opened` | thread id | `participants`, `tasks` |

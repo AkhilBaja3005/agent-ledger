@@ -144,3 +144,15 @@ Added by the phase2-3-cli session (2026-12-04). None change the architecture; al
 
 Reading: throughput is flat at about 6.5 events/s whatever N is, because pushes serialise on the remote. At N=6 with cap 40 nothing was lost. At N=10 three events out of 500 still failed with `LedgerBusyError` (an error, never a silent loss). A sustained 50-events-each storm is far harsher than real use, where a writer emits an event per agent action. Default cap is now **40**. A fairer scheme (a queue or lock hint) is the fix if N=10 must be lossless.
 The `report` command estimates the rejection rate from `data.attempt` on events; it came out lower than the exact count (e.g. 25% vs 33% at N=6, cap 25) because a transaction that exhausts its retries writes no event. Treat the report figure as a lower bound.
+
+## L1 write path (v2): deadline-based retry
+`CloneBackend` now retries until `deadline_s` (default 90 s) instead of a fixed count (`max_tries` is only a 500 safety cap). A writer fails with `LedgerBusyError` only after waiting 90 s, so starvation no longer drops events at normal load. Backoff stays jittered exponential (base 0.1 s, cap 2 s).
+Tuning of base and cap (0.05/0.5 and 0.02/0.25 against 0.1/2.0 at N=10) was started and then abandoned: two other agent sessions were running test suites on the same machine (load average 36), which distorts push timing (one run took 183 s and 67% rejection against 75 s and 40% earlier). The numbers in the table above came from a quieter machine. Re-run `scripts/storm_bench.py` on an idle machine or in CI before trusting any tuning claim. `AL_BASE`, `AL_CAP`, `AL_DEADLINE` environment variables set the parameters.
+Batching and a lock hint were not built: with pushes serialising at about 150 ms each, they only help if measured gains appear on an idle machine.
+
+## L2 signed records (opt-in)
+- Setting: `git config agent-ledger.sign true` (or `CloneBackend(sign=True, sign_key=path)`) makes every ledger commit SSH-signed (`gpg.format=ssh`).
+- Members carry `ssh_pubkey` (set at `add_member(ssh_pubkey=...)` or `set_pubkey`, which writes a `key_set` event without the key).
+- `signing.verify_ledger(worktree)` checks the rules in the module docstring and caches verified commits in `.git/agent-ledger-verified`.
+- Known limits: it does not stop someone with push access from enrolling a new member record (invite flow guards that); keys of removed members are not retired; the signature proves identity, not that the author acted in good faith.
+- Tests: `tests/lead/test_signing.py` (unsigned commit, non-member key, key swap, default unsigned mode unchanged, cache).

@@ -232,11 +232,15 @@ class CloneBackend:
     """
 
     def __init__(self, path: str, branch: str = "agent-ledger", remote: str = "origin",
-                 clock: Clock = utcnow, max_tries: int = 40, base_delay: float = 0.1,
-                 max_delay: float = 2.0, seed: int | None = None):
+                 clock: Clock = utcnow, max_tries: int = 500, base_delay: float = 0.1,
+                 max_delay: float = 2.0, deadline_s: float = 90.0, seed: int | None = None,
+                 sign: bool | None = None, sign_key: str | None = None):
         self.path, self.branch, self.remote = path, branch, remote
         self.clock, self.max_tries = clock, max_tries
-        self.base_delay, self.max_delay = base_delay, max_delay
+        self.base_delay, self.max_delay, self.deadline_s = base_delay, max_delay, deadline_s
+        if sign is None:
+            sign = _git(path, "config", "agent-ledger.sign", check=False).stdout.strip() == "true"
+        self.sign, self.sign_key = sign, sign_key
         self._rng = random.Random(seed)
         self.stats = {"transactions": 0, "commits": 0, "pushes": 0, "rejected": 0}
         self._lock = threading.RLock()
@@ -288,7 +292,10 @@ class CloneBackend:
     def transact(self, message: str, fn: Callable[[Tx], T]) -> T:
         with self._lock:
             self.stats["transactions"] += 1
+            started = time.monotonic()
             for attempt in range(self.max_tries):
+                if attempt and time.monotonic() - started > self.deadline_s:
+                    break
                 self.sync()
                 tx = Tx(_FsBase(self.path), self.now())
                 tx.attempt = attempt
@@ -305,7 +312,11 @@ class CloneBackend:
                         with open(fp, "w", encoding="utf-8") as f:
                             f.write(v)
                 _git(self.path, "add", "-A")
-                _git(self.path, "commit", "-q", "-m", message)
+                if self.sign:  # opt-in SSH-signed commits (see signing.py)
+                    key = ["-c", f"user.signingkey={self.sign_key}"] if self.sign_key else []
+                    _git(self.path, "-c", "gpg.format=ssh", *key, "commit", "-q", "-S", "-m", message)
+                else:
+                    _git(self.path, "commit", "-q", "-m", message)
                 self.stats["commits"] += 1
                 self.stats["pushes"] += 1
                 r = _git(self.path, "push", "-q", self.remote, f"HEAD:{self.branch}", check=False)
@@ -315,7 +326,7 @@ class CloneBackend:
                 self._backoff(attempt)
             self.sync()
             raise LedgerBusyError(
-                f"ledger busy: push rejected {self.max_tries} times; retry in a moment")
+                f"ledger busy: push rejected {attempt + 1} times in {time.monotonic() - started:.0f}s; retry in a moment")
 
 
 # ---------------------------------------------------------------- repo-attached git backend (CLI)

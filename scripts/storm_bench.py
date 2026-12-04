@@ -5,6 +5,7 @@ event-based retry estimate. Local temp dirs only; nothing leaves the machine.
 Usage: python scripts/storm_bench.py N [EVENTS_PER_WRITER]
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,8 @@ def main(n: int, per: int) -> dict:
     subprocess.run(["git", "init", "-q", "--bare", "-b", "agent-ledger", bare], check=True)
     ledgers, backends = {}, {}
     for i, h in enumerate(NAMES[:n]):
-        b = CloneBackend.open(bare, str(root / h), seed=i)
+        kw = {k: float(os.environ[e]) for k, e in (('base_delay', 'AL_BASE'), ('max_delay', 'AL_CAP'), ('deadline_s', 'AL_DEADLINE')) if e in os.environ}
+        b = CloneBackend.open(bare, str(root / h), seed=i, **kw)
         for k, v in (("user.email", f"{h}@x.test"), ("user.name", h)):
             subprocess.run(["git", "config", k, v], cwd=b.path, check=True)
         backends[h], ledgers[h] = b, Ledger(b, h)

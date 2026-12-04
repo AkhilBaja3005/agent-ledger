@@ -96,17 +96,29 @@ class Ledger:
         return self.b.transact("configure", fn)
 
     def add_member(self, email: str = "", role: str = "member", tool: str = "cli",
-                   invited_by: str | None = None) -> dict:
+                   invited_by: str | None = None, ssh_pubkey: str | None = None) -> dict:
         """Minimal registration (Phase 2 `join` wraps this with invites)."""
         def fn(tx):
             m = tx.get("members", self.me) or {
                 "handle": self.me, "email": email, "tool": tool, "role": role,
                 "invited_by": invited_by, "joined": iso(tx.now)}
+            if ssh_pubkey:
+                m["ssh_pubkey"] = ssh_pubkey.strip()
             m["last_seen"] = iso(tx.now)
             tx.put("members", self.me, m)
             tx.emit(self.me, "member_joined", self.me, {"invited_by": invited_by})
             return m
         return self.b.transact(f"member {self.me}", fn)
+
+    def set_pubkey(self, pubkey: str) -> dict:
+        """Register my SSH public key (used by signing.verify_ledger). Key text is not put in events."""
+        def fn(tx):
+            m = self._member(tx)
+            m = {**m, "ssh_pubkey": pubkey.strip()}
+            tx.put("members", self.me, m)
+            tx.emit(self.me, "key_set", self.me)
+            return m
+        return self.b.transact(f"key {self.me}", fn)
 
     def create_task(self, id: str, title: str, deps: list[str] | None = None) -> dict:
         def fn(tx):
