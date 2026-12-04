@@ -96,12 +96,12 @@ def test_watch_prints_only_changes(world):
     code = cli(c["lead"], "invite")["code"]
     cli(c["bob"], "join", code)
     cli(c["lead"], "task", "create", "--id", "T1", "--title", "one")
-    p = subprocess.Popen(["agent-ledger", "watch", "--interval", "3", "--count", "3", "--json", "-C", str(c["lead"])],
+    p = subprocess.Popen(["agent-ledger", "watch", "--interval", "3", "--count", "5", "--json", "-C", str(c["lead"])],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=ENV)
-    time.sleep(1.5)  # first poll (baseline) done; now change something from another clone
+    first = p.stdout.readline()  # blocks until the baseline poll is done (no timing guess; CI runners are slow)
     cli(c["bob"], "task", "claim", "T1")
-    out, err = p.communicate(timeout=60)
-    lines = [json.loads(x) for x in out.splitlines()]
+    out, err = p.communicate(timeout=120)
+    lines = [json.loads(x) for x in (first + out).splitlines()]
     assert lines[0]["event"] == "start"
     changes = lines[1:]
     keys = [(x["change"], x["key"]) for x in changes]
