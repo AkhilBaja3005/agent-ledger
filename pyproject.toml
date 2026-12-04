@@ -2,7 +2,7 @@
 # "agent-ledger" is taken on PyPI by an unrelated project (checked 2026-12-04), so the distribution is
 # "agent-ledger-git". The command (`agent-ledger`) and the import package (`agent_ledger`) are unchanged.
 name = "agent-ledger-git"
-version = "0.1.0"
+version = "0.0.1"
 description = "Git-backed, zero-server coordination layer for concurrent coding agents (claims, intents, negotiation)"
 readme = "README.md"
 requires-python = ">=3.11"

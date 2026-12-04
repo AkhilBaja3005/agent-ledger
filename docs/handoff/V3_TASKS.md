@@ -61,7 +61,7 @@ Suggested order: A1, A3, A4, A5, A2, A7, A6.
 ## Lead and human only (do not do these)
 
 - Merge both branches into `main` and run the final full suite.
-- Decisions: PyPI name, LICENSE, publish go/no-go, branch protection, version tag `v0.1.0`.
+- Decisions: PyPI name, LICENSE, publish go/no-go, branch protection, version tag `v0.0.1`.
 - Start the one-week dogfood with real people.
 - Commission an independent security review.
 
