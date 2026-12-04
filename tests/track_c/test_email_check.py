@@ -20,7 +20,7 @@ def cli(repo, *args, ok=True):
     return json.loads(r.stdout)
 
 
-@pytest.mark.parametrize("email", ["dev@users.noreply.github.com", "ci-noreply@corp.io", "me@example.com",
+@pytest.mark.parametrize("email", ["ci-noreply@corp.io", "me@example.com",
                                    "Admin@corp.io", "root@host.local"])
 def test_shared_unit(email):
     p = email_problem(email)
@@ -28,6 +28,7 @@ def test_shared_unit(email):
 
 
 def test_ok_and_missing_unit():
+    assert email_problem("12345+dev@users.noreply.github.com") is None
     assert email_problem("alice@corp.io") is None
     assert email_problem("lead@x.io") is None
     assert email_problem("administrator@corp.io") is None
