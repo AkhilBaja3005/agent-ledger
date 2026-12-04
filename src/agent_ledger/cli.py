@@ -45,7 +45,7 @@ def _run(json_out: bool, fn: Callable[[], tuple[dict, str]]):
     except BackendError as e:
         _fail(json_out, e, "backend")
     if json_out:
-        typer.echo(_json.dumps({"ok": True, **data}, indent=2))
+        typer.echo(_json.dumps({"ok": True, **ops.mark_untrusted(data)}, indent=2))
     else:
         typer.echo(text)
 
