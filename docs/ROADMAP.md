@@ -10,9 +10,9 @@ Three workers, each in its own git worktree, each owning a disjoint set of files
 
 | Track | Worker | Theme | Owns (only this worker edits these paths) |
 |---|---|---|---|
-| L | Lead (Claude Code, main worktree) | Core: write path, signing, compaction, overlap, schemas | `src/agent_ledger/{backend,core,overlap,signing,compact}.py`, `docs/DESIGN.md`, `docs/EVENTS.md`, `scripts/storm_bench.py` |
+| L | Lead (Claude Code, main worktree) | Core: write path, signing, compaction, overlap, schemas | `src/agent_ledger/{backend,core,overlap,signing,compact}.py`, `docs/DESIGN.md`, `docs/EVENTS.md`, `scripts/{storm_bench,check_events}.py`, `tests/lead/**` |
 | C | Claude Code CLI (worktree `../agent-ledger-cli`) | Setup, hooks, notifications, packaging, live agent verification | `src/agent_ledger/{cli,ops,setup,hooks,connect,notify,mcp_server,membership,doctor,session,gh}.py`, `docs/snippets/*`, `pyproject.toml`, `docs/LIVE_VERIFY.md` |
-| A | Antigravity CLI (worktree `../agent-ledger-qa`) | Tests, chaos, PR action, dogfood tooling, docs | `tests/**`, `.github/**`, `src/agent_ledger/{report,prcheck}.py`, `scripts/{chaos,dogfood}*`, `README.md`, `SECURITY.md`, `docs/{DOGFOOD,TROUBLESHOOTING,AGY_VERIFY}.md` |
+| A | Antigravity CLI (worktree `../agent-ledger-qa`) | Tests, chaos, PR action, dogfood tooling, docs | `tests/**` (except `tests/lead/`, `tests/track_c/`), `.github/**`, `src/agent_ledger/{report,prcheck}.py`, `scripts/{chaos,dogfood}*`, `README.md`, `SECURITY.md`, `docs/{DOGFOOD,TROUBLESHOOTING,AGY_VERIFY}.md` |
 
 Rules that keep this working:
 - A worker never edits a file owned by another track. Needs a change there? Open a note in `docs/handoff/REQUESTS.md` (one line: who, file, what, why). The owner does it or declines.

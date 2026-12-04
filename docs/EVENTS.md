@@ -43,5 +43,5 @@ Fields are as written by `core.py` and `membership.py` today; read them with `Le
 `ops.py` functions mirror these for CLI and MCP and return plain dicts. Errors are `LedgerError` subclasses with a stable `code`.
 `LedgerBackend`: `now`, `sync`, `read_tx`, `read`, `list`, `transact`; stats dict `{transactions, commits, pushes, rejected}`.
 
-## Not yet validated
-A script that checks event files against this document (`scripts/check_events.py`) is still to be written (ROADMAP L0).
+## Validation
+`scripts/check_events.py <ledger-dir>` checks every event file against this table; `tests/lead/test_events_contract.py` runs it over a scripted scenario. Update the `SPEC` table there when you change a kind.
